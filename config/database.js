@@ -85,7 +85,9 @@ const dbConfig = {
   maxIdle: Math.max(1, Math.floor(parseInt(process.env.DB_CONNECTION_LIMIT || String(defaultConnLimit), 10) / 2)),
   idleTimeout: 60000,
   // Named placeholders support
-  namedPlaceholders: true
+  namedPlaceholders: true,
+  // Allow multiple statements for migrations
+  multipleStatements: true
 };
 
 const pool = mysql.createPool(dbConfig);
