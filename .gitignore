@@ -24,3 +24,6 @@ qa-results*.json
 test-report-*.json
 server-runtime.log
 DEPLOYMENT_PURGE.md
+# Local database diagnostics (TLS verification is disabled in these scripts)
+binlog.mjs
+size.mjs
