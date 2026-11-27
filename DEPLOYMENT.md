@@ -139,6 +139,20 @@ sudo systemctl reload nginx
 sudo certbot --nginx -d votre-domaine.com
 ```
 
+### Caddy avec le profil VPS Docker
+
+Le profil `vps` démarre Caddy, qui obtient et renouvelle automatiquement le certificat HTTPS. Avant le démarrage, faites pointer le DNS du domaine vers le VPS, ouvrez les ports 80 et 443, puis configurez `.env` :
+
+```bash
+cp .env.docker.example .env
+# Remplacez les valeurs CHANGE_THIS et définissez SITE_ADDRESS=votre-domaine.com.
+# Gardez TRUST_PROXY=true pour les cookies sécurisés derrière Caddy.
+docker compose --profile vps up -d --build
+curl -fsS https://votre-domaine.com/health
+```
+
+Dans cette configuration, l'application et MySQL sont liés à `127.0.0.1`; seul Caddy reçoit le trafic public.
+
 ## Étape 4 : Déploiement
 
 ```bash
@@ -178,10 +192,20 @@ Par défaut :
 
 ### Backup MySQL
 
+Le script utilise les identifiants du conteneur MySQL, écrit une archive compressée avec des permissions privées et supprime le fichier temporaire si le dump échoue :
+
 ```bash
-# Script de backup automatique (cron)
-0 3 * * * docker exec logsystem-mysql mysqldump -u logsystem -p$MYSQL_PASSWORD logsystem > /backup/logsystem_$(date +\%Y\%m\%d).sql
+# Depuis la racine du projet
+./deploy/backup-mysql.sh /backup
 ```
+
+Pour l'exécuter chaque jour à 03:00 avec cron (l'utilisateur cron doit pouvoir appeler Docker) :
+
+```cron
+0 3 * * * cd /opt/logsystem && ./deploy/backup-mysql.sh /backup >> /var/log/logsystem-backup.log 2>&1
+```
+
+Copiez aussi les sauvegardes hors du VPS et vérifiez périodiquement qu'elles peuvent être restaurées.
 
 ### Backup volumes Docker
 
