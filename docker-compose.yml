@@ -6,7 +6,7 @@ services:
     container_name: logsystem
     restart: unless-stopped
     ports:
-      - "${PORT:-10000}:10000"
+      - "127.0.0.1:${PORT:-10000}:10000"
     environment:
       - NODE_ENV=${NODE_ENV:-development}
       - PORT=${PORT:-10000}
@@ -25,6 +25,7 @@ services:
       - CSRF_SECRET=${CSRF_SECRET:?CSRF_SECRET must be set in .env}
       - RUN_MIGRATIONS_ON_START=${RUN_MIGRATIONS_ON_START:-true}
       - START_BACKGROUND_JOBS=${START_BACKGROUND_JOBS:-true}
+      - TRUST_PROXY=${TRUST_PROXY:-false}
       - WATCH_DIR_USER_MAP=${WATCH_DIR_USER_MAP:-/app/logs:1}
     volumes:
       - logsystem-uploads:/app/uploads
@@ -49,7 +50,7 @@ services:
     container_name: logsystem-mysql
     restart: unless-stopped
     ports:
-      - "${MYSQL_HOST_PORT:-3308}:3306"  # 3308 pour éviter conflit avec XAMPP (3306)
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3308}:3306"
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set in .env}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-logsystem}
@@ -85,6 +86,25 @@ services:
       timeout: 5s
       retries: 5
 
+  caddy:
+    profiles: ["vps"]
+    image: caddy:2
+    container_name: logsystem-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - logsystem-caddy-data:/data
+      - logsystem-caddy-config:/config
+    networks:
+      - logsystem
+    depends_on:
+      - app
+
 volumes:
   logsystem-uploads:
     driver: local
@@ -95,6 +115,10 @@ volumes:
   logsystem-mysql:
     driver: local
   logsystem-redis:
+    driver: local
+  logsystem-caddy-data:
+    driver: local
+  logsystem-caddy-config:
     driver: local
 
 networks:

@@ -65,7 +65,7 @@ process.on('unhandledRejection', (reason) => {
 // ── Express app ────────────────────────────────────────────────────────────────
 const app = express();
 // Activer trust proxy pour Render (reverse proxy) et rate-limiting
-if (process.env.RENDER || process.env.VERCEL) {
+if (process.env.RENDER || process.env.VERCEL || process.env.TRUST_PROXY === 'true') {
   app.set('trust proxy', 1);
 }
 

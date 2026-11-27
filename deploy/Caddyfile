@@ -1,0 +1,6 @@
+# Remplacez SITE_ADDRESS par votre nom de domaine (ex. logs.exemple.com).
+# Le DNS du domaine doit pointer vers le VPS avant le premier démarrage.
+{$SITE_ADDRESS} {
+	encode gzip
+	reverse_proxy app:10000
+}
