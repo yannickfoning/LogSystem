@@ -9,7 +9,9 @@ RUN npm install --legacy-peer-deps
 # Runtime stage
 FROM node:22-alpine AS runner
 
-RUN apk add --no-cache openssl curl unzip p7zip
+ARG TAILSCALE_VERSION=1.104.7
+
+RUN apk add --no-cache openssl curl unzip p7zip tar
 
 WORKDIR /app
 
@@ -26,14 +28,15 @@ COPY --chown=logsystem:nodejs --from=builder /app/node_modules ./node_modules
 COPY --chown=logsystem:nodejs package*.json ./
 COPY --chown=logsystem:nodejs . .
 
-RUN mkdir -p /app/uploads /app/logs /app/temp && \
+RUN TAILSCALE_VERSION="$TAILSCALE_VERSION" sh scripts/install-tailscale.sh && \
+    mkdir -p /app/uploads /app/logs /app/temp && \
     chown -R logsystem:nodejs /app/uploads /app/logs /app/temp
 
 USER logsystem
 
 EXPOSE 10000
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
   CMD curl -f http://localhost:10000/health || exit 1
 
-CMD ["node", "server.js"]
+CMD ["sh", "scripts/start-with-tailscale.sh"]

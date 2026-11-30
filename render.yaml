@@ -1,12 +1,10 @@
-# Blueprint Render — déploiement Node.js (MySQL externe, ex. Aiven)
-# https://render.com/docs/node
+# Blueprint Render — Docker avec MySQL local via Tailscale
+# https://render.com/docs/docker
 services:
   - type: web
     name: logsystem
-    env: node
+    runtime: docker
     plan: free
-    buildCommand: npm install --legacy-peer-deps
-    startCommand: node server.js
     healthCheckPath: /health
     # Deploy les corrections dès qu'elles sont poussées sur la branche liée.
     autoDeployTrigger: commit
@@ -17,8 +15,17 @@ services:
       - key: RENDER
         value: "true"
       - key: RUN_MIGRATIONS_ON_START
+        value: "false"
+      # Tailscale userspace networking provides the SOCKS5 tunnel to the local Docker host.
+      - key: TS_AUTHKEY
+        sync: false
+      - key: DB_USE_SOCKS_PROXY
         value: "true"
-      # Base de données MySQL 8 (Aiven ou autre hébergeur)
+      - key: DB_SOCKS_PROXY_HOST
+        value: 127.0.0.1
+      - key: DB_SOCKS_PROXY_PORT
+        value: "1055"
+      # MySQL on the Docker host, reachable only over the tailnet.
       - key: DB_HOST
         sync: false
       - key: DB_PORT
@@ -30,11 +37,7 @@ services:
       - key: DB_NAME
         sync: false
       - key: DB_SSL
-        value: "true"
-      - key: DB_SSL_CA_BASE64
-        sync: false
-      - key: DB_SSL_REJECT_UNAUTHORIZED
-        value: "true"
+        value: "false"
       - key: DB_KEEPALIVE
         value: "true"
       - key: SESSION_SECRET
@@ -55,13 +58,13 @@ services:
         value: "10"
       - key: DB_CONNECTION_LIMIT
         value: "5"
-      # Chemins du runtime Node natif Render (le Dockerfile utilise /app séparément).
+      # Chemins de l'image Docker Render.
       - key: UPLOAD_TEMP_DIR
-        value: /opt/render/project/src/uploads/tmp
+        value: /app/uploads/tmp
       - key: UPLOAD_DEPOT_DIR
-        value: /opt/render/project/src/uploads/depot
+        value: /app/uploads/depot
       - key: UPLOAD_TRAITED_DIR
-        value: /opt/render/project/src/uploads/processed
+        value: /app/uploads/processed
       - key: IMPORT_CONCURRENCY
         value: "1"
       # Fuseau horaire pour les tendances (aligné avec utilisateurs métier)

@@ -2,6 +2,7 @@ import mysql from 'mysql2/promise';
 import dotenv from 'dotenv';
 import logger from './logger.js';
 import fs from 'fs';
+import DeferredSocksStream from './socksDuplex.js';
 import { normalizeLevel, levelSeverity } from '../services/logLevelUtils.js';
 
 dotenv.config();
@@ -56,6 +57,18 @@ function buildSslConfig() {
 }
 
 const sslConfig = buildSslConfig();
+const useSocksProxy = process.env.DB_USE_SOCKS_PROXY === 'true';
+const dbHost = process.env.DB_HOST || 'localhost';
+const dbPort = parseInt(process.env.DB_PORT || '3306', 10);
+
+if (useSocksProxy && !process.env.DB_HOST) {
+  throw new Error('[DB] DB_HOST is required when DB_USE_SOCKS_PROXY=true');
+}
+
+const socksProxy = {
+  host: process.env.DB_SOCKS_PROXY_HOST || '127.0.0.1',
+  port: parseInt(process.env.DB_SOCKS_PROXY_PORT || '1055', 10)
+};
 
 // On Vercel serverless: each lambda gets a fresh pool
 // On Render: persistent server with single pool
@@ -65,8 +78,8 @@ const isRenderEnv = !!(process.env.RENDER || process.env.RENDER_SERVICE_NAME);
 const defaultConnLimit = isVercelEnv ? 2 : (isRenderEnv ? 5 : 10);
 
 const dbConfig = {
-  host: process.env.DB_HOST || 'localhost',
-  port: parseInt(process.env.DB_PORT || '3306', 10),
+  host: dbHost,
+  port: dbPort,
   user: process.env.DB_USER || 'root',
   password: process.env.DB_PASSWORD || '',
   database: process.env.NODE_ENV === 'test'
@@ -76,6 +89,15 @@ const dbConfig = {
   connectionLimit: parseInt(process.env.DB_CONNECTION_LIMIT || String(defaultConnLimit), 10),
   queueLimit: 10,
   connectTimeout: 30000,
+  // mysql2 calls a stream factory synchronously once per connection. The
+  // returned Duplex performs the SOCKS5 handshake asynchronously.
+  stream: useSocksProxy
+    ? () => new DeferredSocksStream({
+        proxy: socksProxy,
+        destination: { host: dbHost, port: dbPort },
+        timeoutMs: 30000
+      })
+    : undefined,
   enableKeepAlive: true,
   keepAliveInitialDelay: 10000,
   ssl: sslConfig,
@@ -122,6 +144,7 @@ pool.getConnection()
       event: 'db_connected',
       env: process.env.NODE_ENV,
       database: `${userMasked}@***/${dbConfig.database}`,
+      transport: useSocksProxy ? 'tailscale-socks5' : 'direct',
       ssl: sslConfig ? `enabled (rejectUnauthorized=${sslConfig.rejectUnauthorized}, ca=${!!sslConfig.ca})` : 'disabled'
     }, '[DB] MySQL connection pool initialized successfully.');
     connection.release();

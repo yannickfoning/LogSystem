@@ -5,6 +5,10 @@ uploads/
 temp/
 .env
 .env.*
+**/.env
+**/.env.*
+ops/
+vendor/tailscale/
 !.env.example
 !.env.docker.example
 *.log
