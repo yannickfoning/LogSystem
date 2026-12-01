@@ -1,8 +1,11 @@
 # Configuration Docker pour LogSystem avec MySQL
 
-Ce guide explique comment démarrer LogSystem avec Docker Compose en utilisant MySQL comme base de données.
+> **⚠️ DÉVELOPPEMENT LOCAL UNIQUEMENT** — Ce stack Docker (app + MySQL + Redis
+> locaux) sert exclusivement au développement et aux tests en local.
+> Il n'a **aucun rôle en production** : la prod tourne sur Render (Node natif)
+> avec TiDB Cloud. Ne pas s'y fier pour reproduire l'environnement de prod.
 
-Cette configuration est optimisée pour le déploiement sur Render, qui utilise MySQL nativement.
+Ce guide explique comment démarrer LogSystem avec Docker Compose en utilisant MySQL comme base de données.
 
 ## Prérequis
 
