@@ -61,23 +61,17 @@ Les secrets obligatoires sont `SESSION_SECRET` et `CSRF_SECRET`.
 
 Les donnees sont scopees par utilisateur via `userScope` et `scopeGuard`. Les actions sensibles doivent appeler `recordAudit()`.
 
-## Deploiement — Option A (hybride, recommandee)
+## Deploiement
 
-Decision retenue : **Vercel pour le frontend et les API rapides** ; **service always-on (Render/Railway) pour les composants stateful**.
+Production : **Render (runtime Node natif)** + **TiDB Cloud Serverless** (MySQL-compatible, TLS public ISRG).
 
-| Composant | Vercel | Always-on |
-|---|---|---|
-| Pages HTML statiques + login/search/dashboard | Oui | Oui |
-| Watch Log SSE (`/api/logs/watch/stream`) | Non | Oui |
-| Alert push SSE (`/api/alerts/stream`) | Non | Oui |
-| File watcher (`services/watcherService.js`) | Non | Oui |
-| Alert engine + retention (`setInterval`) | Non | Oui |
-| Import RAR volumineux (> 4,5 Mo) | Non | Oui |
+- Build Command : `npm install --legacy-peer-deps`
+- Start Command : `npm start` (`node server.js`)
+- DB : `DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME` + `DB_SSL=true` + `DB_SSL_REJECT_UNAUTHORIZED=true`
+- `RUN_MIGRATIONS_ON_START=false` en prod apres stabilisation (le runner skippe les migrations deja appliquee via `schema_migrations`)
 
-Sur Vercel, `START_BACKGROUND_JOBS=false` est force via `vercel.json`. Le handler serverless exporte `server.js` sans `.listen()`.
+Contraintes Render free : pas de shell interactif, filesystem ephemere (file watcher desactive via `RENDER`), cold starts possibles.
 
-Redis : utiliser Upstash (compatible Vercel) plutot que Render Key Value (reseau prive Render).
+Redis : optionnel, mode degrade sans `REDIS_URL` (`services/cacheService.js`).
 
-Pool MySQL serverless : `DB_CONNECTION_LIMIT=2` recommande sur Vercel.
-
-Voir `DEV_PROD_SETUP.md` et `vercel.json` pour la configuration detaillee.
+Pool MySQL : `DB_CONNECTION_LIMIT` ajuste selon l'environnement (5 sur Render par defaut).
