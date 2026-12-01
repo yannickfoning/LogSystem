@@ -8,7 +8,6 @@ temp/
 **/.env
 **/.env.*
 ops/
-vendor/tailscale/
 !.env.example
 !.env.docker.example
 *.log

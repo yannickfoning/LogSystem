@@ -1,4 +1,4 @@
-# Blueprint Render — Docker avec MySQL local via Tailscale
+# Blueprint Render — Node natif + MySQL heberge (TiDB Cloud, TLS)
 # https://render.com/docs/docker
 services:
   - type: web

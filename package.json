@@ -12,7 +12,7 @@
     "dev": "node --watch server.js",
     "create-admin": "node scripts/reset-database.js",
     "create-default-users": "node scripts/setup/create-default-users.js",
-    "secret": "node scripts/generate-secret.js",
+    "secret": "node scripts/tools/generate-secret.js",
     "lint": "eslint .",
     "build": "node scripts/validate-build.js",
     "test": "vitest run",
