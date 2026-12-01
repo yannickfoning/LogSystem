@@ -27,5 +27,5 @@ FROM (
 ) v
 JOIN (SELECT id FROM users WHERE role = 'admin' AND is_active = 1) a
 WHERE NOT EXISTS (
-  SELECT 1 FROM `alert_rules` r WHERE r.`name` = v.`name` AND r.`created_by` = a.id
+  SELECT 1 FROM `alert_rules` r WHERE r.`name` COLLATE utf8mb4_0900_ai_ci = v.`name` COLLATE utf8mb4_0900_ai_ci AND r.`created_by` = a.id
 );
