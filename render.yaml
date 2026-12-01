@@ -16,16 +16,7 @@ services:
         value: "true"
       - key: RUN_MIGRATIONS_ON_START
         value: "false"
-      # Tailscale userspace networking provides the SOCKS5 tunnel to the local Docker host.
-      - key: TS_AUTHKEY
-        sync: false
-      - key: DB_USE_SOCKS_PROXY
-        value: "true"
-      - key: DB_SOCKS_PROXY_HOST
-        value: 127.0.0.1
-      - key: DB_SOCKS_PROXY_PORT
-        value: "1055"
-      # MySQL on the Docker host, reachable only over the tailnet.
+      # MySQL heberge (TiDB Cloud) — connexion TLS publique standard.
       - key: DB_HOST
         sync: false
       - key: DB_PORT
@@ -37,7 +28,10 @@ services:
       - key: DB_NAME
         sync: false
       - key: DB_SSL
-        value: "false"
+        value: "true"
+      # TiDB utilise un certificat public (ISRG) : verification complete.
+      - key: DB_SSL_REJECT_UNAUTHORIZED
+        value: "true"
       - key: DB_KEEPALIVE
         value: "true"
       - key: SESSION_SECRET
