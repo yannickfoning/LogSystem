@@ -69,6 +69,10 @@ const defaultConnLimit = isVercelEnv ? 2 : (isRenderEnv ? 5 : 10);
 const dbConfig = {
   host: dbHost,
   port: dbPort,
+  // Force la collation de connexion = collation des tables (utf8mb4_0900_ai_ci).
+  // Sans ça, TiDB négocie utf8mb4_unicode_ci et rejette les comparaisons
+  // entre littéraux et colonnes ("Illegal mix of collations").
+  charset: 'UTF8MB4_0900_AI_CI',
   user: process.env.DB_USER || 'root',
   password: process.env.DB_PASSWORD || '',
   database: process.env.NODE_ENV === 'test'
