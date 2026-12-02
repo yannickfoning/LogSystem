@@ -32,7 +32,7 @@ export async function upsertErrorGroupsFromLogs(conn, userId, records, returnGap
        COUNT(*) AS occurrence_count,
        MIN(timestamp) AS first_seen,
        MAX(timestamp) AS last_seen,
-       CASE MAX(FIELD(log_level, 'ERROR', 'CRITICAL', 'FATAL'))
+       CASE MAX(CASE log_level WHEN 'FATAL' THEN 3 WHEN 'CRITICAL' THEN 2 WHEN 'ERROR' THEN 1 ELSE 0 END)
          WHEN 3 THEN 'FATAL'
          WHEN 2 THEN 'CRITICAL'
          ELSE 'ERROR'
@@ -111,8 +111,8 @@ export async function upsertErrorGroupsFromLogs(conn, userId, records, returnGap
        service = COALESCE(VALUES(service), error_groups.service),
        error_type = COALESCE(VALUES(error_type), error_groups.error_type),
        severity_max = IF(
-         FIELD(VALUES(severity_max), 'DEBUG','INFO','WARNING','ERROR','CRITICAL','FATAL') >
-         FIELD(error_groups.severity_max, 'DEBUG','INFO','WARNING','ERROR','CRITICAL','FATAL'),
+         CASE VALUES(severity_max) WHEN 'DEBUG' THEN 1 WHEN 'INFO' THEN 2 WHEN 'WARNING' THEN 3 WHEN 'ERROR' THEN 4 WHEN 'CRITICAL' THEN 5 WHEN 'FATAL' THEN 6 ELSE 0 END >
+         CASE error_groups.severity_max WHEN 'DEBUG' THEN 1 WHEN 'INFO' THEN 2 WHEN 'WARNING' THEN 3 WHEN 'ERROR' THEN 4 WHEN 'CRITICAL' THEN 5 WHEN 'FATAL' THEN 6 ELSE 0 END,
          VALUES(severity_max),
          error_groups.severity_max
        )`,
@@ -143,7 +143,7 @@ export async function refreshErrorGroupsForImport(conn, userId, jobId, returnGap
        SELECT logs.fingerprint,
          MAX(LEFT(logs.message, 500)) AS title,
          MAX(logs.event_type) AS event_type,
-         CASE MAX(FIELD(logs.log_level, 'ERROR', 'CRITICAL', 'FATAL'))
+         CASE MAX(CASE logs.log_level WHEN 'FATAL' THEN 3 WHEN 'CRITICAL' THEN 2 WHEN 'ERROR' THEN 1 ELSE 0 END)
            WHEN 3 THEN 'FATAL'
            WHEN 2 THEN 'CRITICAL'
            ELSE 'ERROR'
@@ -202,8 +202,8 @@ export async function refreshErrorGroupsForImport(conn, userId, jobId, returnGap
        service = COALESCE(aggregate_rows.service, error_groups.service),
        error_type = COALESCE(aggregate_rows.error_type, error_groups.error_type),
        severity_max = IF(
-         FIELD(aggregate_rows.severity_max, 'DEBUG','INFO','WARNING','ERROR','CRITICAL','FATAL') >
-         FIELD(error_groups.severity_max, 'DEBUG','INFO','WARNING','ERROR','CRITICAL','FATAL'),
+         CASE aggregate_rows.severity_max WHEN 'DEBUG' THEN 1 WHEN 'INFO' THEN 2 WHEN 'WARNING' THEN 3 WHEN 'ERROR' THEN 4 WHEN 'CRITICAL' THEN 5 WHEN 'FATAL' THEN 6 ELSE 0 END >
+         CASE error_groups.severity_max WHEN 'DEBUG' THEN 1 WHEN 'INFO' THEN 2 WHEN 'WARNING' THEN 3 WHEN 'ERROR' THEN 4 WHEN 'CRITICAL' THEN 5 WHEN 'FATAL' THEN 6 ELSE 0 END,
          aggregate_rows.severity_max,
          error_groups.severity_max
        )`,

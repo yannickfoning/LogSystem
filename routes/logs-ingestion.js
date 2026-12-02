@@ -314,7 +314,7 @@ router.get('/level-distribution', async (req, res) => {
        WHERE ${OPERATIONAL_TS} >= DATE_SUB(NOW(), INTERVAL 24 HOUR)
        ${userIdClause}
        GROUP BY log_level
-       ORDER BY FIELD(log_level, 'FATAL', 'CRITICAL', 'ERROR', 'WARNING', 'INFO', 'DEBUG')`,
+       ORDER BY CASE log_level WHEN 'FATAL' THEN 1 WHEN 'CRITICAL' THEN 2 WHEN 'ERROR' THEN 3 WHEN 'WARNING' THEN 4 WHEN 'INFO' THEN 5 WHEN 'DEBUG' THEN 6 ELSE 7 END`,
       [...userIdParams, ...userIdParams]
     );
 
