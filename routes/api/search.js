@@ -4,108 +4,127 @@ import { requireAuth, userScope } from '../../middleware/auth.js';
 import logger from '../../config/logger.js';
 import { searchLimiter } from '../../lib/rateLimiter.js';
 
-// Fonction utilitaire pour obtenir une recommandation pour un log
-async function getRecommendationForLog(logId, scope) {
-  try {
-    const [logs] = await pool.execute(
-      `SELECT id, error_type, event_type, parser_format, log_level, message, fingerprint
-       FROM logs WHERE id = ?${scope.sql} LIMIT 1`,
-      [logId, ...scope.params],
-    );
-    if (!logs.length) return null;
+// Recommandations actives chargees une seule fois par requete de recherche
+// (table petite) puis matchees en JS — evite 1 requete SQL par log resultat.
+let _recommendationsCache = null;
+let _recommendationsCacheAt = 0;
+const RECOMMENDATIONS_CACHE_TTL_MS = 60 * 1000;
 
-    const log = logs[0];
-    
-    // Check if already resolved
-    if (log.fingerprint) {
+async function loadActiveRecommendations() {
+  const now = Date.now();
+  if (_recommendationsCache && now - _recommendationsCacheAt < RECOMMENDATIONS_CACHE_TTL_MS) {
+    return _recommendationsCache;
+  }
+  const [rows] = await pool.execute(
+    `SELECT error_type, event_type, log_format, log_level, priority,
+            recommendation, has_solution, solution_details
+     FROM error_recommendations
+     WHERE is_active = 1 AND has_solution = 0`
+  );
+  _recommendationsCache = rows;
+  _recommendationsCacheAt = now;
+  return rows;
+}
+
+// Reproduit en JS la priorite de l'ancienne requete SQL par log :
+// match exact error_type (rang 0) > wildcard event_type (1) > log_format (2) > log_level (3),
+// a rang egal la plus haute priority gagne.
+function matchRecommendation(log, recommendations) {
+  let best = null;
+  let bestRank = Infinity;
+  for (const rec of recommendations) {
+    let rank = Infinity;
+    if (log.error_type && rec.error_type === log.error_type &&
+        (rec.log_format == null || rec.log_format === log.parser_format)) {
+      rank = 0;
+    } else if (rec.error_type === '*') {
+      if (log.event_type && rec.event_type === log.event_type) rank = Math.min(rank, 1);
+      if (log.parser_format && rec.log_format === log.parser_format) rank = Math.min(rank, 2);
+      if (log.log_level && rec.log_level === log.log_level) rank = Math.min(rank, 3);
+    }
+    if (rank < bestRank || (rank === bestRank && best && Number(rec.priority) > Number(best.priority))) {
+      best = rec;
+      bestRank = rank;
+    }
+  }
+  return bestRank === Infinity ? null : best;
+}
+
+function buildGenericAdvice(log) {
+  const errorType = String(log.error_type || '').toLowerCase();
+  const eventType = String(log.event_type || '').toLowerCase();
+  const message = String(log.message || '').toLowerCase();
+  const targetUser = log.target_user;
+  const context = `${errorType} ${eventType} ${message}`;
+
+  let genericAdvice = `Analysez ce log dans le contexte de votre application. Utilisateur responsable : ${targetUser}.`;
+
+  if (/database|sql|query|ora-|deadlock|constraint/.test(context)) {
+    genericAdvice = `Pour ce motif de base de donnees (utilisateur : ${targetUser}), verifiez la requete et ses parametres, puis controlez le schema, les droits et les verrous dans le service concerne. Verifiez aussi les permissions de l utilisateur ${targetUser} sur la base de donnees.`;
+  } else if (/invalid|validation|format|parse/.test(context)) {
+    genericAdvice = `Pour cette erreur de validation (utilisateur : ${targetUser}), relevez le champ et la valeur rejetes dans le message complet, comparez avec une execution reussie du meme service et corrigez le format a la source. Verifiez les donnees fournies par l utilisateur ${targetUser}.`;
+  } else if (/auth|credential|permission|unauthorized|forbidden|401|403/.test(context)) {
+    genericAdvice = `Pour cette erreur d acces (utilisateur : ${targetUser}), verifiez les roles et les droits du service cible. Controlez aussi l expiration des identifiants de l utilisateur ${targetUser} sans les inscrire dans les logs.`;
+  } else if (/timeout|timed out|econnrefused|network|connection/.test(context)) {
+    genericAdvice = `Pour cette erreur de connexion (utilisateur : ${targetUser}), verifiez l etat du service distant, son adresse et son port, puis controlez les delais d attente et les traces reseau a la meme heure. Verifiez si l utilisateur ${targetUser} a acces au service.`;
+  }
+
+  return { type: 'generic', message: genericAdvice, target_user: targetUser };
+}
+
+// Version batch : 2 requetes SQL pour toute la page de resultats
+// (1 pour les error_groups resolus, recommendations via cache) au lieu de ~3 par log.
+async function getRecommendationsForLogs(logs, scope) {
+  const result = new Map();
+  try {
+    const fingerprints = [...new Set(logs.map(l => l.fingerprint).filter(Boolean))];
+
+    // 1) Groupes d'erreurs resolus pour les fingerprints de la page
+    const resolvedByFingerprint = new Map();
+    if (fingerprints.length > 0) {
+      const placeholders = fingerprints.map(() => '?').join(',');
       const [errorGroups] = await pool.execute(
-        `SELECT status, solution_applied, solution_applied_at
+        `SELECT fingerprint, solution_applied, solution_applied_at
          FROM error_groups
-         WHERE fingerprint = ?${scope.sql} AND status = 'resolved'
-         LIMIT 1`,
-        [log.fingerprint, ...scope.params],
+         WHERE fingerprint IN (${placeholders})${scope.sql} AND status = 'resolved'`,
+        [...fingerprints, ...scope.params],
       );
-      if (errorGroups.length > 0) {
-        return {
-          type: 'resolved',
-          message: `Ce probleme a deja ete resolu. Solution appliquee : ${errorGroups[0].solution_applied}`,
-          solution_applied: errorGroups[0].solution_applied,
-          solution_applied_at: errorGroups[0].solution_applied_at
-        };
+      for (const group of errorGroups) {
+        if (!resolvedByFingerprint.has(group.fingerprint)) resolvedByFingerprint.set(group.fingerprint, group);
       }
     }
 
-    // Get recommendation from error_recommendations table
-    const [recommendations] = await pool.execute(
-      `SELECT recommendation, has_solution, solution_details
-       FROM error_recommendations
-       WHERE is_active = 1 AND has_solution = 0 AND (
-         (? <> '' AND error_type = ? AND (log_format IS NULL OR log_format = ?)) OR
-         (error_type = '*' AND (
-           (? <> '' AND event_type = ?) OR
-           (? <> '' AND log_format = ?) OR
-           (? <> '' AND log_level = ?)
-         ))
-       )
-       ORDER BY
-         CASE
-           WHEN ? <> '' AND error_type = ? AND (log_format IS NULL OR log_format = ?) THEN 0
-           WHEN ? <> '' AND error_type = '*' AND event_type = ? THEN 1
-           WHEN ? <> '' AND error_type = '*' AND log_format = ? THEN 2
-           WHEN ? <> '' AND error_type = '*' AND log_level = ? THEN 3
-           ELSE 4
-         END,
-         priority DESC
-       LIMIT 1`,
-      [
-        log.error_type || '', log.error_type || '', log.parser_format || null,
-        log.event_type || '', log.event_type || '',
-        log.parser_format || '', log.parser_format || '',
-        log.log_level || '', log.log_level || '',
-        log.error_type || '', log.error_type || '', log.parser_format || null,
-        log.event_type || '', log.event_type || '',
-        log.parser_format || '', log.parser_format || '',
-        log.log_level || '', log.log_level || '',
-      ]
-    );
+    // 2) Recommandations actives (cache court) + matching JS par log
+    const recommendations = await loadActiveRecommendations();
 
-    if (recommendations.length > 0) {
-      return {
-        type: 'recommendation',
-        message: recommendations[0].recommendation,
-        has_solution: recommendations[0].has_solution,
-        solution_details: recommendations[0].solution_details
-      };
+    for (const log of logs) {
+      if (log.fingerprint && resolvedByFingerprint.has(log.fingerprint)) {
+        const group = resolvedByFingerprint.get(log.fingerprint);
+        result.set(log.id, {
+          type: 'resolved',
+          message: `Ce probleme a deja ete resolu. Solution appliquee : ${group.solution_applied}`,
+          solution_applied: group.solution_applied,
+          solution_applied_at: group.solution_applied_at
+        });
+        continue;
+      }
+
+      const rec = matchRecommendation(log, recommendations);
+      if (rec) {
+        result.set(log.id, {
+          type: 'recommendation',
+          message: rec.recommendation,
+          has_solution: rec.has_solution,
+          solution_details: rec.solution_details
+        });
+      } else {
+        result.set(log.id, buildGenericAdvice(log));
+      }
     }
-
-    // Generate generic advice based on error type and target user
-    const errorType = String(log.error_type || '').toLowerCase();
-    const eventType = String(log.event_type || '').toLowerCase();
-    const message = String(log.message || '').toLowerCase();
-    const targetUser = log.target_user;
-    const context = `${errorType} ${eventType} ${message}`;
-    
-    let genericAdvice = `Analysez ce log dans le contexte de votre application. Utilisateur responsable : ${targetUser}.`;
-    
-    if (/database|sql|query|ora-|deadlock|constraint/.test(context)) {
-      genericAdvice = `Pour ce motif de base de donnees (utilisateur : ${targetUser}), verifiez la requete et ses parametres, puis controlez le schema, les droits et les verrous dans le service concerne. Verifiez aussi les permissions de l utilisateur ${targetUser} sur la base de donnees.`;
-    } else if (/invalid|validation|format|parse/.test(context)) {
-      genericAdvice = `Pour cette erreur de validation (utilisateur : ${targetUser}), relevez le champ et la valeur rejetes dans le message complet, comparez avec une execution reussie du meme service et corrigez le format a la source. Verifiez les donnees fournies par l utilisateur ${targetUser}.`;
-    } else if (/auth|credential|permission|unauthorized|forbidden|401|403/.test(context)) {
-      genericAdvice = `Pour cette erreur d acces (utilisateur : ${targetUser}), verifiez les roles et les droits du service cible. Controlez aussi l expiration des identifiants de l utilisateur ${targetUser} sans les inscrire dans les logs.`;
-    } else if (/timeout|timed out|econnrefused|network|connection/.test(context)) {
-      genericAdvice = `Pour cette erreur de connexion (utilisateur : ${targetUser}), verifiez l etat du service distant, son adresse et son port, puis controlez les delais d attente et les traces reseau a la meme heure. Verifiez si l utilisateur ${targetUser} a acces au service.`;
-    }
-
-    return {
-      type: 'generic',
-      message: genericAdvice,
-      target_user: targetUser
-    };
   } catch (e) {
-    logger.error({ event: 'get_recommendation_error', error: e.message }, '[SEARCH]');
-    return null;
+    logger.error({ event: 'get_recommendations_error', error: e.message }, '[SEARCH]');
   }
+  return result;
 }
 
 const router = Router();
@@ -450,15 +469,13 @@ router.get('/', async (req, res) => {
 
     const logs = await runLogsSearch(whereClause, params, limitNum, offsetNum);
 
-    // Ajouter des recommandations pour chaque log
-    const enrichedLogs = [];
-    for (const log of logs) {
-      const recommendation = await getRecommendationForLog(log.id, scope);
-      enrichedLogs.push({
-        ...log,
-        recommendation: recommendation || null
-      });
-    }
+    // Recommandations en batch : 2 requetes SQL pour toute la page
+    // au lieu de ~3 requetes sequentielles par log (N+1).
+    const recommendationsMap = await getRecommendationsForLogs(logs, scope);
+    const enrichedLogs = logs.map(log => ({
+      ...log,
+      recommendation: recommendationsMap.get(log.id) || null
+    }));
 
     const facetsLevel = await runFacetQuery(
       `SELECT log_level AS facet_key, COUNT(*) AS cnt FROM logs WHERE ${whereClause} GROUP BY log_level`,
