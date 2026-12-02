@@ -14,6 +14,11 @@ import path from 'path';
 
 // Large file threshold for streaming (10MB)
 const LARGE_FILE_THRESHOLD = 10 * 1024 * 1024;
+// Insert batch size: each batch = 1 transaction = ~4 DB round-trips.
+// TiDB serverless latency (~200ms Render->Tokyo) makes small batches the bottleneck.
+const INSERT_BATCH_SIZE = Math.max(500, Number.parseInt(process.env.IMPORT_INSERT_BATCH_SIZE || '3000', 10) || 3000);
+// Update import_jobs progress only every N batches to save 1 round-trip per batch.
+const STATUS_UPDATE_EVERY_N_BATCHES = Math.max(1, Number.parseInt(process.env.IMPORT_STATUS_EVERY_N_BATCHES || '5', 10) || 5);
 const MAX_NESTED_ARCHIVE_DEPTH = Math.max(0, Number.parseInt(process.env.MAX_ARCHIVE_DEPTH || '3', 10) || 3);
 
 // Répertoires de dépôt selon le cahier des charges
@@ -222,7 +227,7 @@ class ImportWorker {
               source: fallbackSource || null,
               service: service || (detectedFormat === 'java' ? 'java' : null),
               locale: locale || 'fr',
-              batchSize: 500,
+              batchSize: INSERT_BATCH_SIZE,
             };
             let streamedLogs = 0;
             const parseInput = file.path ? fs.createReadStream(file.path) : file.content;
@@ -400,7 +405,7 @@ class ImportWorker {
 
   // Process logs in batch
   async processLogsBatch(logs, jobId, userId, source, service, initialStats = {}) {
-    const batchSize = 500;
+    const batchSize = INSERT_BATCH_SIZE;
     let processedLines = Number(initialStats.processedLines) || 0;
     let successfulLines = Number(initialStats.successfulLines) || 0;
     let skippedLines = Number(initialStats.skippedLines) || 0;
@@ -416,8 +421,11 @@ class ImportWorker {
         log_source, import_job_id`;
       const singleInsert = `INSERT IGNORE INTO logs (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
+      let batchIndex = 0;
       for (let start = 0; start < logs.length; start += batchSize) {
+        batchIndex++;
         const end = Math.min(start + batchSize, logs.length);
+        const isLastBatch = end >= logs.length;
         const batchRows = [];
 
         for (let i = start; i < end; i++) {
@@ -515,7 +523,11 @@ class ImportWorker {
 
         // Keep the batch's rows and visible progress in the same transaction.
         // A second pool connection here can stall when the database pool is busy.
-        await this.updateJobStatus(jobId, 'inserting', processedLines, errorCount, successfulLines, skippedLines, conn);
+        // Status update is throttled: 1 less round-trip per batch, progress stays
+        // consistent because it commits atomically with the batch rows.
+        if (isLastBatch || batchIndex % STATUS_UPDATE_EVERY_N_BATCHES === 0) {
+          await this.updateJobStatus(jobId, 'inserting', processedLines, errorCount, successfulLines, skippedLines, conn);
+        }
         await conn.commit();
         if (end < logs.length) await conn.beginTransaction();
       }
