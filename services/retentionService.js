@@ -70,6 +70,27 @@ function getRetentionDate(level) {
   return d.toISOString().slice(0, 19).replace('T', ' ');
 }
 
+// Taille des batchs de suppression : chaque DELETE ... LIMIT est autocommit.
+// Une transaction unique sur des centaines de milliers de lignes dépasse les
+// limites TiDB (txn size) et faisait échouer toute la rétention.
+const RETENTION_BATCH_SIZE = Math.max(
+  1,
+  parseInt(process.env.RETENTION_BATCH_SIZE || '10000', 10) || 10000
+);
+
+// Exécute un DELETE ... LIMIT en boucle jusqu'à épuisement des lignes
+// correspondantes. Renvoie le total supprimé. Le batch size est inliné dans le
+// SQL : TiDB refuse les placeholders dans LIMIT.
+async function deleteInBatches(sqlTemplate, params) {
+  const sql = sqlTemplate.replace('LIMIT ?', `LIMIT ${RETENTION_BATCH_SIZE}`);
+  let deleted = 0;
+  for (;;) {
+    const [r] = await pool.execute(sql, params);
+    deleted += r.affectedRows;
+    if (r.affectedRows < RETENTION_BATCH_SIZE) return deleted;
+  }
+}
+
 // FIX RETENTION-01: userId = null → admin global (tous), userId = number → scoped
 function buildUserFilter(userId) {
   return userId != null ? ' AND user_id = ?' : '';
@@ -81,114 +102,100 @@ function buildUserParams(userId) {
 // ── runRetention(userId) ───────────────────────────────────────────────────────
 // userId = null  → admin global, purge tous les tenants
 // userId = N     → purge uniquement les logs de cet utilisateur
+// Les suppressions sont faites par batchs autocommit (voir deleteInBatches) :
+// une coupure laisse une purge partielle mais cohérente, rejouable au prochain
+// passage, au lieu de tout perdre sur rollback.
 async function runRetentionOnce(userId) {
-  let conn;
-  let transactionStarted = false;
-  let destroyConnection = false;
-  try {
-    conn = await pool.getConnection();
-    await conn.beginTransaction();
-    transactionStarted = true;
-    const results = {};
-    const scopeSql    = buildUserFilter(userId);
-    const scopeParams = buildUserParams(userId);
+  const results = {};
+  const scopeSql    = buildUserFilter(userId);
+  const scopeParams = buildUserParams(userId);
 
-    for (const [level, days] of Object.entries(retentionDays)) {
-      const date = getRetentionDate(level);
-      const [r] = await conn.execute(
-        `DELETE FROM logs WHERE log_level = ? AND timestamp < ?${scopeSql}`,
+  for (const [level, days] of Object.entries(retentionDays)) {
+    const date = getRetentionDate(level);
+    results[level] = {
+      days,
+      deleted: await deleteInBatches(
+        `DELETE FROM logs WHERE log_level = ? AND timestamp < ?${scopeSql} ORDER BY id LIMIT ?`,
         [level, date, ...scopeParams]
-      );
-      results[level] = { days, deleted: r.affectedRows };
-    }
+      )
+    };
+  }
 
-    // Purger les groupes sans journal correspondant du même utilisateur.
-    // Ignorer si la table error_groups n'existe pas ou a une structure différente
-    if (userId == null) {
-      try {
-        const [orphans] = await conn.execute(
-          `DELETE eg FROM error_groups eg
-           WHERE NOT EXISTS (
-             SELECT 1 FROM logs l
-             WHERE l.fingerprint = eg.fingerprint
-               AND l.user_id <=> eg.user_id
-           )`
-        );
-        results.orphan_error_groups = orphans.affectedRows;
-      } catch (groupError) {
-        // Ignorer l'erreur de nettoyage des groupes (la rétention des logs a réussi)
-        logger.warn({ event: 'retention_groups_skipped', error: groupError.message }, '[RETENTION]');
-        results.orphan_error_groups = 0;
-      }
-    }
-
-    // Purger les alertes lues anciennes avec scope
-    // Ignorer si la table alerts n'existe pas ou a une structure différente
+  // Purger les groupes sans journal correspondant du même utilisateur.
+  // Ignorer si la table error_groups n'existe pas ou a une structure différente
+  if (userId == null) {
     try {
-      const cutoff = new Date();
-      cutoff.setDate(cutoff.getDate() - 30);
-      const [alerts] = await conn.execute(
-        `DELETE FROM alerts WHERE status = ? AND read_at < ?${scopeSql}`,
-        ['read', cutoff.toISOString().slice(0, 19).replace('T', ' '), ...scopeParams]
-      );
-      results.read_alerts = alerts.affectedRows;
-    } catch (alertError) {
-      // Ignorer l'erreur de suppression des alertes (la rétention des logs a réussi)
-      logger.warn({ event: 'retention_alerts_skipped', error: alertError.message }, '[RETENTION]');
-      results.read_alerts = 0;
-    }
-
-    // FIX #15: Purger les alertes non lues anciennes (90 jours max)
-    // Ignorer si la table alerts n'existe pas ou a une structure différente
-    try {
-      const oldCutoff = new Date();
-      oldCutoff.setDate(oldCutoff.getDate() - 90);
-      const [oldAlerts] = await conn.execute(
-        `DELETE FROM alerts WHERE created_at < ?${scopeSql}`,
-        [oldCutoff.toISOString().slice(0, 19).replace('T', ' '), ...scopeParams]
-      );
-      results.old_alerts = oldAlerts.affectedRows;
-    } catch (oldAlertError) {
-      // Ignorer l'erreur de suppression des alertes (la rétention des logs a réussi)
-      logger.warn({ event: 'retention_old_alerts_skipped', error: oldAlertError.message }, '[RETENTION]');
-      results.old_alerts = 0;
-    }
-
-    await conn.commit();
-    transactionStarted = false;
-    if (userId == null) {
-      try {
-        await invalidateAllDashboards();
-      } catch (cacheError) {
-        logger.warn({ event: 'retention_cache_invalidation_failed', error: cacheError.message }, '[RETENTION]');
+      // Batch par plages d'ids : le DELETE multi-tables ne supporte pas LIMIT.
+      const [range] = await pool.execute('SELECT MIN(id) AS mn, MAX(id) AS mx FROM error_groups');
+      let orphans = 0;
+      const { mn, mx } = range[0];
+      if (mn != null) {
+        for (let lo = mn; lo <= mx; lo += RETENTION_BATCH_SIZE) {
+          const [r] = await pool.execute(
+            `DELETE eg FROM error_groups eg
+             WHERE eg.id BETWEEN ? AND ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM logs l
+                 WHERE l.fingerprint = eg.fingerprint
+                   AND l.user_id <=> eg.user_id
+               )`,
+            [lo, lo + RETENTION_BATCH_SIZE - 1]
+          );
+          orphans += r.affectedRows;
+        }
       }
-    } else {
-      try {
-        await invalidateDashboard(userId);
-      } catch (cacheError) {
-        logger.warn({ event: 'retention_cache_invalidation_failed', error: cacheError.message }, '[RETENTION]');
-      }
-    }
-    return results;
-  } catch (e) {
-    if (isTransientDatabaseError(e)) destroyConnection = true;
-    if (transactionStarted) {
-      try {
-        await conn.rollback();
-      } catch (rollbackError) {
-        // TOUJOURS détruire la connexion si le rollback échoue
-        // La connexion peut être dans un état invalide avec une transaction ouverte
-        destroyConnection = true;
-        logger.warn({ event: 'retention_rollback_failed', error: rollbackError.message }, '[RETENTION]');
-      }
-    }
-    throw e;
-  } finally {
-    if (conn) {
-      if (destroyConnection && typeof conn.destroy === 'function') conn.destroy();
-      else conn.release();
+      results.orphan_error_groups = orphans;
+    } catch (groupError) {
+      // Ignorer l'erreur de nettoyage des groupes (la rétention des logs a réussi)
+      logger.warn({ event: 'retention_groups_skipped', error: groupError.message }, '[RETENTION]');
+      results.orphan_error_groups = 0;
     }
   }
+
+  // Purger les alertes lues anciennes avec scope
+  // Ignorer si la table alerts n'existe pas ou a une structure différente
+  try {
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - 30);
+    results.read_alerts = await deleteInBatches(
+      `DELETE FROM alerts WHERE status = ? AND read_at < ?${scopeSql} ORDER BY id LIMIT ?`,
+      ['read', cutoff.toISOString().slice(0, 19).replace('T', ' '), ...scopeParams]
+    );
+  } catch (alertError) {
+    // Ignorer l'erreur de suppression des alertes (la rétention des logs a réussi)
+    logger.warn({ event: 'retention_alerts_skipped', error: alertError.message }, '[RETENTION]');
+    results.read_alerts = 0;
+  }
+
+  // FIX #15: Purger les alertes non lues anciennes (90 jours max)
+  // Ignorer si la table alerts n'existe pas ou a une structure différente
+  try {
+    const oldCutoff = new Date();
+    oldCutoff.setDate(oldCutoff.getDate() - 90);
+    results.old_alerts = await deleteInBatches(
+      `DELETE FROM alerts WHERE created_at < ?${scopeSql} ORDER BY id LIMIT ?`,
+      [oldCutoff.toISOString().slice(0, 19).replace('T', ' '), ...scopeParams]
+    );
+  } catch (oldAlertError) {
+    // Ignorer l'erreur de suppression des alertes (la rétention des logs a réussi)
+    logger.warn({ event: 'retention_old_alerts_skipped', error: oldAlertError.message }, '[RETENTION]');
+    results.old_alerts = 0;
+  }
+
+  if (userId == null) {
+    try {
+      await invalidateAllDashboards();
+    } catch (cacheError) {
+      logger.warn({ event: 'retention_cache_invalidation_failed', error: cacheError.message }, '[RETENTION]');
+    }
+  } else {
+    try {
+      await invalidateDashboard(userId);
+    } catch (cacheError) {
+      logger.warn({ event: 'retention_cache_invalidation_failed', error: cacheError.message }, '[RETENTION]');
+    }
+  }
+  return results;
 }
 
 async function runRetentionWithRetry(userId) {
