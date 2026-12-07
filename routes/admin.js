@@ -195,18 +195,22 @@ router.put("/users/:id", validateBody(updateUserSchema), async (req, res) => {
     }
 
     const fields = [];
+    const updatedFieldNames = [];
     const params = [];
 
     if (display_name !== undefined) {
       fields.push("display_name = ?");
+      updatedFieldNames.push("display_name");
       params.push(display_name);
     }
     if (role) {
       fields.push("role = ?");
+      updatedFieldNames.push("role");
       params.push(role);
     }
     if (is_active !== undefined) {
       fields.push("is_active = ?");
+      updatedFieldNames.push("is_active");
       params.push(is_active ? 1 : 0);
     }
 
@@ -225,7 +229,7 @@ router.put("/users/:id", validateBody(updateUserSchema), async (req, res) => {
       action: "update_user",
       resourceType: "user",
       resourceId: String(userId),
-      details: `Updated user ${userId}: ${fields.join(", ")}`,
+      details: `Updated user ${userId}: ${updatedFieldNames.join(", ")}`,
       ipAddress: req.ip,
     });
 

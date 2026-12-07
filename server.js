@@ -188,8 +188,8 @@ app.use(csrfValidation);
 // ── API Routes ────────────────────────────────────────────────────────────────
 app.use('/api/auth/login', loginLimiter);
 app.use('/api/auth', authRoutes);
-app.use('/api/logs', requireAuth, scopeGuard, logsRoutes);
 app.use('/api/logs', requireAuth, scopeGuard, logsIngestionRoutes);
+app.use('/api/logs', requireAuth, scopeGuard, logsRoutes);
 app.use('/api/import', requireAuth, scopeGuard, importRoutes);
 app.use('/api/dashboard', requireAuth, scopeGuard, dashboardRoutes);
 app.use('/api/admin', requireAuth, scopeGuard, adminRoutes);

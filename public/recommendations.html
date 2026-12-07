@@ -133,8 +133,9 @@
                   <label for="priority" class="form-label">Priorité</label>
                   <select class="form-select" id="priority">
                     <option value="0">Normale</option>
-                    <option value="1">Haute</option>
-                    <option value="2">Très haute</option>
+                    <option value="1">Basse</option>
+                    <option value="5">Moyenne</option>
+                    <option value="10">Haute</option>
                   </select>
                 </div>
               </div>
@@ -225,8 +226,9 @@
                 <label for="editPriority" class="form-label">Priorité</label>
                 <select class="form-select" id="editPriority">
                   <option value="0">Normale</option>
-                  <option value="1">Haute</option>
-                  <option value="2">Très haute</option>
+                  <option value="1">Basse</option>
+                  <option value="5">Moyenne</option>
+                  <option value="10">Haute</option>
                 </select>
               </div>
             </div>
@@ -288,8 +290,9 @@
       }
 
       tbody.innerHTML = recommendations.map(rec => {
-        const priorityClass = rec.priority >= 2 ? 'priority-high' : rec.priority === 1 ? 'priority-medium' : 'priority-low';
-        const priorityLabel = rec.priority >= 2 ? 'Très haute' : rec.priority === 1 ? 'Haute' : 'Normale';
+        const priorityValue = Number(rec.priority) || 0;
+        const priorityClass = priorityValue >= 10 ? 'priority-high' : priorityValue >= 5 ? 'priority-medium' : 'priority-low';
+        const priorityLabel = priorityValue >= 10 ? 'Haute' : priorityValue >= 5 ? 'Moyenne' : priorityValue > 0 ? 'Basse' : 'Normale';
         
         return `
           <tr class="${priorityClass}">
@@ -351,7 +354,7 @@
           document.getElementById('editErrorType').value = data.error_type || '';
           document.getElementById('editEventType').value = data.event_type || '';
           document.getElementById('editLogLevel').value = data.log_level || '';
-          document.getElementById('editPriority').value = data.priority || 0;
+          setRecommendationPriority(document.getElementById('editPriority'), data.priority);
           document.getElementById('editPatternKeywords').value = data.pattern_keywords || '';
           document.getElementById('editRecommendation').value = data.recommendation;
           document.getElementById('editIsActive').checked = data.is_active === 1;
@@ -361,6 +364,24 @@
           console.error('Error loading recommendation:', error);
           showError('Erreur lors du chargement');
         });
+    }
+
+    function setRecommendationPriority(select, value) {
+      const priority = Number(value) || 0;
+      const normalized = String(priority);
+      let customOption = select.querySelector('option[data-custom-priority]');
+      if (!['0', '1', '5', '10'].includes(normalized)) {
+        if (!customOption) {
+          customOption = document.createElement('option');
+          customOption.dataset.customPriority = 'true';
+          select.appendChild(customOption);
+        }
+        customOption.value = normalized;
+        customOption.textContent = `Personnalisée (${normalized})`;
+      } else if (customOption) {
+        customOption.remove();
+      }
+      select.value = normalized;
     }
 
     // Save edit

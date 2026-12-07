@@ -119,6 +119,7 @@
             <div class="form-group">
               <label data-i18n="admin.rec.priority">Priorité</label>
               <select id="rec-priority">
+                <option value="0" data-i18n="admin.rec.priority_normal">Normale</option>
                 <option value="1" data-i18n="admin.rec.priority_low">Basse</option>
                 <option value="5" data-i18n="admin.rec.priority_medium">Moyenne</option>
                 <option value="10" data-i18n="admin.rec.priority_high">Haute</option>
@@ -623,9 +624,10 @@
             (duplicateCount ? ' (' + duplicateCount + ' doublon(s) masqué(s))' : '');
           tb.innerHTML = recs.map(function(r) {
             var activeBadge = r.is_active ? '<span class="badge badge-status-resolved">Oui</span>' : '<span class="badge badge-status-open">Non</span>';
-            var priorityLabels = { 1: 'Basse', 5: 'Moyenne', 10: 'Haute' };
+            var priorityValue = Number(r.priority) || 0;
+            var priorityLabel = priorityValue >= 10 ? 'Haute' : priorityValue >= 5 ? 'Moyenne' : priorityValue > 0 ? 'Basse' : 'Normale';
             var text = String(r.recommendation || '');
-            return '<tr><td>'+esc(r.error_type || '')+'</td><td class="cell-ellipsis" title="'+esc(text)+'">'+esc(text.slice(0,80))+(text.length>80?'\u2026':'')+'</td><td><span class="badge badge-info">'+esc(priorityLabels[r.priority]||r.priority)+'</span></td><td>'+activeBadge+'</td><td><button class="btn btn-xs btn-secondary act-edit-rec" data-rec="'+encodeURIComponent(JSON.stringify(r))+'">Modifier</button> <button class="btn btn-xs btn-danger act-delete-rec" data-id="'+r.id+'">Supprimer</button></td></tr>';
+            return '<tr><td>'+esc(r.error_type || '')+'</td><td class="cell-ellipsis" title="'+esc(text)+'">'+esc(text.slice(0,80))+(text.length>80?'\u2026':'')+'</td><td><span class="badge badge-info">'+esc(priorityLabel)+'</span></td><td>'+activeBadge+'</td><td><button class="btn btn-xs btn-secondary act-edit-rec" data-rec="'+encodeURIComponent(JSON.stringify(r))+'">Modifier</button> <button class="btn btn-xs btn-danger act-delete-rec" data-id="'+r.id+'">Supprimer</button></td></tr>';
           }).join('');
         }).catch(function(error) {
           document.getElementById('recommendations-count').textContent = 'Impossible de charger les recommandations';
@@ -666,6 +668,25 @@
         document.getElementById('recommendation-form').reset();
       }
 
+      function setRecommendationPriority(select, value) {
+        var priority = Number(value);
+        if (!Number.isFinite(priority)) priority = 0;
+        var normalized = String(priority);
+        var customOption = select.querySelector('option[data-custom-priority]');
+        if (['0', '1', '5', '10'].indexOf(normalized) === -1) {
+          if (!customOption) {
+            customOption = document.createElement('option');
+            customOption.dataset.customPriority = 'true';
+            select.appendChild(customOption);
+          }
+          customOption.value = normalized;
+          customOption.textContent = window.i18n.t('admin.rec.priority_custom', { value: normalized });
+        } else if (customOption) {
+          customOption.remove();
+        }
+        select.value = normalized;
+      }
+
       document.getElementById('btn-create-recommendation').addEventListener('click', function() {
         document.getElementById('rec-id').value = '';
         document.getElementById('rec-recommendation').value = '';
@@ -682,7 +703,7 @@
           var r = JSON.parse(decodeURIComponent(btn.dataset.rec));
           document.getElementById('rec-id').value = r.id;
           document.getElementById('rec-recommendation').value = r.recommendation;
-          document.getElementById('rec-priority').value = r.priority;
+          setRecommendationPriority(document.getElementById('rec-priority'), r.priority);
           document.getElementById('rec-active').value = r.is_active ? '1' : '0';
           loadErrorTypesDropdown(r.error_type);
           openRecommendationPanel('Modifier la recommandation');
