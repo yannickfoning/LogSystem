@@ -28,6 +28,7 @@ const router = Router();
 router.use(requireAuth);
 const RETURN_GAP_DAYS = parseInt(process.env.ERROR_RETURN_GAP_DAYS || "7", 10);
 const UPLOAD_MAX_FILES = Math.max(1, Number.parseInt(process.env.UPLOAD_MAX_FILES || "10", 10) || 10);
+const UPLOAD_MAX_SIZE = Math.max(1, Number.parseInt(process.env.UPLOAD_MAX_SIZE || "209715200", 10) || 209715200);
 
 function uploadValidationError(message) {
   const error = new Error(message);
@@ -55,6 +56,7 @@ const upload = multer({
   }),
   limits: {
     files: UPLOAD_MAX_FILES,
+    fileSize: UPLOAD_MAX_SIZE,
   },
   fileFilter: (req, file, cb) => {
     const filename = file.originalname;
@@ -1032,7 +1034,7 @@ export function multerErrorHandler(err, req, res, next) {
     const messages = {
       LIMIT_FILE_COUNT: 'Trop de fichiers',
       LIMIT_UNEXPECTED_FILE: 'Champ de fichier inattendu',
-      LIMIT_FILE_SIZE: "Le serveur d'hébergement a refusé le téléversement en raison de ses limites de ressources.",
+      LIMIT_FILE_SIZE: "Fichier trop volumineux : la limite de taille configurée a été dépassée.",
     };
     const message = messages[err.code] || 'Erreur de téléversement';
     logger.warn({ event: 'multer_error', code: err.code, field: err.field }, `[IMPORT] ${message}`);
