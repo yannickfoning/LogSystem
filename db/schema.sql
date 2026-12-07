@@ -139,7 +139,7 @@ DROP TABLE IF EXISTS `import_jobs`;
 CREATE TABLE `import_jobs` (
   `id` VARCHAR(36) PRIMARY KEY,
   `filename` VARCHAR(255),
-  `status` ENUM('pending','depositing','extracting','parsing','counting','inserting','processing','completed','failed') DEFAULT 'pending',
+  `status` ENUM('pending','depositing','extracting','parsing','counting','inserting','processing','completed','failed','completed_with_errors') DEFAULT 'pending',
   `total_lines` INT DEFAULT 0,
   `processed_lines` INT DEFAULT 0,
   `successful_lines` INT DEFAULT 0,

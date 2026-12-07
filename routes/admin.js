@@ -691,7 +691,7 @@ router.get("/watchlog/active-sources", async (req, res) => {
        LEFT JOIN logs l ON l.import_job_id = ij.id AND l.user_id = ij.user_id
        WHERE ij.user_id = ?
          AND ij.completed_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)
-         AND ij.status = 'completed'
+         AND ij.status IN ('completed', 'completed_with_errors')
        GROUP BY ij.import_source
        ORDER BY last_import DESC`,
       [userId]

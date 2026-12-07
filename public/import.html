@@ -323,6 +323,10 @@
         }
     }
 
+    function isTerminalStatus(status) {
+        return status === "completed" || status === "completed_with_errors" || status === "failed";
+    }
+
     function completeJob(job) {
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = null;
@@ -383,17 +387,17 @@
             }
 
             var allFinished = jobs.every(function (job) {
-                return job.status === "completed" || job.status === "failed";
+                return isTerminalStatus(job.status);
             });
 
             var processed = jobs.reduce(function (sum, job) { return sum + (Number(job.logsProcessed) || 0); }, 0);
             var total = jobs.reduce(function (sum, job) { return sum + (Number(job.logsTotal) || 0); }, 0);
             var allCompleted = allFinished;
             var activeJob = jobs.find(function (job) {
-                return job.status !== "completed" && job.status !== "failed";
+                return !isTerminalStatus(job.status);
             });
             var progressIndeterminate = !allFinished && jobs.some(function (job) {
-                return job.status !== "completed" && job.status !== "failed" && !(Number(job.logsTotal) > 0);
+                return !isTerminalStatus(job.status) && !(Number(job.logsTotal) > 0);
             });
             updateProgress({
                 progress: allCompleted ? 100 : (!progressIndeterminate && total ? Math.round(processed / total * 100) : 0),
@@ -413,7 +417,9 @@
                     fileWarnings: jobs.map(function (job) {
                         return job.errorMessage
                             ? (job.filename || "Fichier") + ": " + job.errorMessage
-                            : (job.status === "failed" ? (job.filename || "Fichier") + ": import echoue" : null);
+                            : (job.status === "completed_with_errors"
+                                ? (job.filename || "Fichier") + ": " + (Number(job.errorCount) || 0) + " erreur(s), " + (Number(job.rejectedLineCount) || 0) + " ligne(s) JSONL rejetée(s)"
+                                : (job.status === "failed" ? (job.filename || "Fichier") + ": import echoue" : null));
                     }).filter(Boolean)
                 });
             }
@@ -466,18 +472,22 @@
             }
             body.innerHTML = jobs.map(function (job) {
                 var statusClass = job.status === "completed" ? "badge-status-resolved" :
+                    job.status === "completed_with_errors" ? "badge-warning" :
                     job.status === "failed" ? "badge-status-open" :
                     job.status === "processing" || job.status === "extracting" || job.status === "parsing" || job.status === "inserting" ? "badge-status-new" : "";
+                var statusLabel = job.status === "completed_with_errors"
+                    ? tr("import.status.completed_with_errors", "Terminé avec des erreurs")
+                    : job.status;
                 var processed = Number(job.processed_lines || job.processedLines || 0);
                 var total = Number(job.total_lines || job.totalLines || 0);
-                var isActive = ["pending", "processing", "extracting", "parsing", "inserting"].indexOf(job.status) !== -1;
+                var isActive = !isTerminalStatus(job.status);
                 var lineProgress = total > 0
                     ? processed.toLocaleString() + " / " + total.toLocaleString()
                     : processed > 0
                         ? processed.toLocaleString() + (isActive ? " traitées…" : " traitées")
                         : isActive ? "En cours" : "0 traitées";
                 return "<tr><td>" + escapeHtml(job.filename || job.originalName || "—") +
-                    '</td><td><span class="badge ' + statusClass + '">' + escapeHtml(job.status || "—") +
+                    '</td><td><span class="badge ' + statusClass + '">' + escapeHtml(statusLabel || "—") +
                     "</span></td><td>" + escapeHtml(lineProgress) + "</td><td>" +
                     (Number(job.error_count) || 0) + "</td><td>" +
                     escapeHtml(window.fmtDT ? window.fmtDT(job.created_at || job.createdAt) : (job.created_at || job.createdAt || "—")) +

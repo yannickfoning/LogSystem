@@ -176,6 +176,22 @@ class ImportWorker {
       let streamingStarted = false;
       let processedFiles = 0;
       const fileParseErrors = [];
+      let jsonlRejectedLineCount = 0;
+      const jsonlRejectedLines = [];
+      const MAX_REJECTED_LINE_DETAILS = 100;
+      const recordJsonlParseError = (fileName, issue) => {
+        jsonlRejectedLineCount++;
+        totalLines++;
+        streamingStats.processedLines++;
+        streamingStats.errorCount++;
+        if (jsonlRejectedLines.length < MAX_REJECTED_LINE_DETAILS) {
+          jsonlRejectedLines.push({
+            filename: path.basename(fileName || filename),
+            lineNumber: issue.lineNumber,
+            reason: issue.reason,
+          });
+        }
+      };
 
       for (let fileIndex = 0; fileIndex < filesToProcess.length; fileIndex++) {
         const file = filesToProcess[fileIndex];
@@ -214,7 +230,9 @@ class ImportWorker {
             fs.closeSync(sampleFd);
           }
         }
-        const detectedFormat = detectFormat(sample);
+        const detectedFormat = path.extname(file.filename || filename).toLowerCase() === '.jsonl'
+          ? 'jsonl'
+          : detectFormat(sample);
         const isLargeContent = contentSize > LARGE_FILE_THRESHOLD;
         logger.info({ event: 'format_detected', jobId, format: detectedFormat, file: file.filename });
         const fallbackSource = source || path.basename(file.filename || filename);
@@ -228,6 +246,9 @@ class ImportWorker {
               service: service || (detectedFormat === 'java' ? 'java' : null),
               locale: locale || 'fr',
               batchSize: INSERT_BATCH_SIZE,
+              onParseError: detectedFormat === 'jsonl'
+                ? issue => recordJsonlParseError(file.filename, issue)
+                : undefined,
             };
             let streamedLogs = 0;
             const parseInput = file.path ? fs.createReadStream(file.path) : file.content;
@@ -263,6 +284,9 @@ class ImportWorker {
               source: fallbackSource || null,
               service: service || null,
               locale: locale || 'fr',
+              onParseError: detectedFormat === 'jsonl'
+                ? issue => recordJsonlParseError(file.filename, issue)
+                : undefined,
             });
           } catch (parseError) {
             logger.warn({ event: 'parsing_error', jobId, file: file.filename, error: parseError.message });
@@ -306,13 +330,32 @@ class ImportWorker {
       const fileErrorMessage = fileParseErrors.length
         ? fileParseErrors.map(({ filename: failedFilename, error }) => `${failedFilename}: ${error}`).join('; ').slice(0, 1000)
         : null;
+      const rejectedLinePreview = jsonlRejectedLines.slice(0, 25).map(({ filename: rejectedFilename, lineNumber }) =>
+        `${rejectedFilename}:${lineNumber}`
+      );
+      const rejectedLineMessage = jsonlRejectedLineCount > 0
+        ? `JSONL : ${jsonlRejectedLineCount} ligne(s) rejetée(s). Lignes : ${rejectedLinePreview.join(', ')}` +
+          (jsonlRejectedLineCount > rejectedLinePreview.length ? `, et ${jsonlRejectedLineCount - rejectedLinePreview.length} autre(s)` : '')
+        : null;
+      const importErrorMessage = [rejectedLineMessage, fileErrorMessage].filter(Boolean).join('; ').slice(0, 1000) || null;
+
+      const buildImportSummary = ({ processedLines = 0, successfulLines = 0, skippedLines = 0, errorCount = 0 } = {}) => ({
+        total: totalLines,
+        processed: processedLines,
+        inserted: successfulLines,
+        skipped: skippedLines,
+        errors: errorCount,
+        rejectedLineCount: jsonlRejectedLineCount,
+        rejectedLines: jsonlRejectedLines,
+        rejectedLineDetailsTruncated: Math.max(0, jsonlRejectedLineCount - jsonlRejectedLines.length),
+      });
 
       if (totalLines === 0) {
         const finalStatus = fileParseErrors.length ? 'failed' : 'completed';
         await this.updateJobStatus(jobId, finalStatus, 0, fileParseErrors.length, 0, 0);
         await pool.execute(
-          'UPDATE import_jobs SET completed_at = NOW(), error_message = ? WHERE id = ?',
-          [fileErrorMessage || 'Aucun journal valide détecté.', jobId]
+          'UPDATE import_jobs SET completed_at = NOW(), error_message = ?, import_summary = ? WHERE id = ?',
+          [importErrorMessage || 'Aucun journal valide détecté.', JSON.stringify(buildImportSummary({ errorCount: fileParseErrors.length })), jobId]
         );
         // Déplacer vers traité même si vide
         await this.moveToTreated(filePath, uniqueFilename);
@@ -334,15 +377,21 @@ class ImportWorker {
       // ÉTAPE 6: Marquer comme complété
       const finalStatus = errorCount > 0 && successfulLines === 0 && skippedLines === 0
         ? 'failed'
-        : 'completed';
+        : errorCount > 0
+          ? 'completed_with_errors'
+          : 'completed';
       await this.updateJobStatus(jobId, finalStatus, processedLines, errorCount, successfulLines, skippedLines);
       await pool.execute(
-        `UPDATE import_jobs SET completed_at = NOW(), error_message = ? WHERE id = ?`,
-        [finalStatus === 'failed' ? (fileErrorMessage || 'Aucune ligne n’a pu être enregistrée.') : fileErrorMessage, jobId]
+        `UPDATE import_jobs SET completed_at = NOW(), error_message = ?, import_summary = ? WHERE id = ?`,
+        [
+          finalStatus === 'failed' ? (importErrorMessage || 'Aucune ligne n’a pu être enregistrée.') : importErrorMessage,
+          JSON.stringify(buildImportSummary({ processedLines, successfulLines, skippedLines, errorCount })),
+          jobId,
+        ]
       );
 
       logger.info({
-        event: finalStatus === 'completed' ? 'import_completed' : 'import_failed',
+        event: finalStatus === 'completed' ? 'import_completed' : finalStatus === 'failed' ? 'import_failed' : 'import_completed_with_errors',
         jobId,
         totalLines,
         processedLines,

@@ -900,6 +900,16 @@ router.get("/jobs/:id/status", async (req, res) => {
     const progress = job.total_lines > 0 
       ? Math.round((job.processed_lines / job.total_lines) * 100) 
       : 0;
+    const importSummary = (() => {
+      if (!job.import_summary) return null;
+      try {
+        return typeof job.import_summary === 'string'
+          ? JSON.parse(job.import_summary)
+          : job.import_summary;
+      } catch {
+        return null;
+      }
+    })();
 
     // Check worker status if job is still processing
     const workerStatus = importWorker.getJobStatus(req.params.id);
@@ -908,27 +918,20 @@ router.get("/jobs/:id/status", async (req, res) => {
       jobId: job.id,
       filename: job.filename,
       totalFiles: job.total_files,
-      status: job.status, // 'pending' | 'extracting' | 'parsing' | 'inserting' | 'completed' | 'failed'
+      status: job.status, // 'pending' | 'extracting' | 'parsing' | 'inserting' | 'completed' | 'completed_with_errors' | 'failed'
       progress,
       logsProcessed: job.processed_lines,
       logsTotal: job.total_lines,
       insertedLines: job.successful_lines || 0,
       skippedLines: job.skipped_lines || 0,
       errorCount: job.error_count,
+      rejectedLineCount: importSummary?.rejectedLineCount || 0,
+      rejectedLines: importSummary?.rejectedLines || [],
       createdAt: job.created_at,
       startedAt: job.started_at,
       completedAt: job.completed_at,
       errorMessage: job.error_message,
-      importSummary: (() => {
-        if (!job.import_summary) return null;
-        try {
-          return typeof job.import_summary === 'string'
-            ? JSON.parse(job.import_summary)
-            : job.import_summary;
-        } catch {
-          return null;
-        }
-      })(),
+      importSummary,
       workerStatus: workerStatus.status
     });
   } catch (_e) {
@@ -942,7 +945,7 @@ router.get("/jobs/:id/summary", async (req, res) => {
   try {
     const scope = userScope(req);
     const [jobRows] = await pool.execute(
-      "SELECT id, filename, total_lines, processed_lines, successful_lines, skipped_lines, error_count, status, import_source, import_service, completed_at FROM import_jobs WHERE id = ?" +
+      "SELECT id, filename, total_lines, processed_lines, successful_lines, skipped_lines, error_count, status, import_source, import_service, import_summary, error_message, completed_at FROM import_jobs WHERE id = ?" +
         scope.sql,
       [req.params.id, ...scope.params],
     );
@@ -957,12 +960,20 @@ router.get("/jobs/:id/summary", async (req, res) => {
     const inserted = job.successful_lines || 0;
     const errors = job.error_count || 0;
     const skipped = job.skipped_lines || 0;
+    let importDetails = null;
+    try {
+      importDetails = typeof job.import_summary === 'string'
+        ? JSON.parse(job.import_summary)
+        : job.import_summary;
+    } catch {
+      importDetails = null;
+    }
 
     // Calculate from logs: count by target_user and module presence
     let missing_user = 0;
     let missing_module = 0;
 
-    if (job.status === "completed" && total > 0) {
+    if (["completed", "completed_with_errors"].includes(job.status) && total > 0) {
       const [stats] = await pool.execute(
         `SELECT
           COALESCE(SUM(CASE WHEN target_user IS NULL THEN 1 ELSE 0 END), 0) as cnt_missing_user,
@@ -992,6 +1003,10 @@ router.get("/jobs/:id/summary", async (req, res) => {
       missing_timestamp: 0,
       errors,
       status: job.status,
+      error_message: job.error_message || null,
+      rejectedLineCount: importDetails?.rejectedLineCount || 0,
+      rejectedLines: importDetails?.rejectedLines || [],
+      rejectedLineDetailsTruncated: importDetails?.rejectedLineDetailsTruncated || 0,
     };
 
     res.json(summary);
