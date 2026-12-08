@@ -820,12 +820,38 @@ router.post(
 router.get("/jobs", async (req, res) => {
   try {
     const scope = userScope(req);
-    const [rows] = await pool.execute(
-      "SELECT * FROM import_jobs WHERE 1=1" +
-        scope.sql +
-        " ORDER BY created_at DESC LIMIT 20",
-      scope.params,
-    );
+    const requestedPage = Number.parseInt(req.query.page, 10);
+    const requestedLimit = Number.parseInt(req.query.limit, 10);
+    const page = Number.isFinite(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+    const limit = Number.isFinite(requestedLimit) ? Math.min(100, Math.max(1, requestedLimit)) : 20;
+    const offset = (page - 1) * limit;
+    const filters = [];
+    const filterParams = [];
+    const allowedStatuses = new Set([
+      'pending', 'depositing', 'extracting', 'parsing', 'counting', 'inserting', 'processing',
+      'completed', 'completed_with_errors', 'failed', 'cancelled',
+    ]);
+    const status = String(req.query.status || '').trim();
+    if (status === 'active') {
+      filters.push(" AND status IN ('pending', 'depositing', 'extracting', 'parsing', 'counting', 'inserting', 'processing')");
+    } else if (status && status !== 'all' && allowedStatuses.has(status)) {
+      filters.push(' AND status = ?');
+      filterParams.push(status);
+    }
+    const search = String(req.query.search || '').trim().slice(0, 200).toLowerCase();
+    if (search) {
+      filters.push(' AND LOCATE(?, LOWER(COALESCE(filename, \'\'))) > 0');
+      filterParams.push(search);
+    }
+    const where = ' WHERE 1=1' + scope.sql + filters.join('');
+    const queryParams = [...scope.params, ...filterParams];
+    const [[countRows], [rows]] = await Promise.all([
+      pool.execute(`SELECT COUNT(*) AS total FROM import_jobs${where}`, queryParams),
+      pool.execute(
+        `SELECT * FROM import_jobs${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        [...queryParams, limit, offset],
+      ),
+    ]);
 
     // Normalisation de la réponse pour le frontend (Bug 4)
     const normalized = rows.map(r => ({
@@ -839,7 +865,12 @@ router.get("/jobs", async (req, res) => {
       completedAt: r.completed_at,
     }));
 
-    res.json(normalized);
+    const total = Number(countRows[0]?.total) || 0;
+    res.json({
+      data: normalized,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      filters: { status: status === 'active' || (status && allowedStatuses.has(status)) ? status : 'all', search },
+    });
   } catch (_e) {
     if (!res.headersSent) res.status(500).json({ error: "Erreur serveur" });
   }
@@ -918,7 +949,7 @@ router.get("/jobs/:id/status", async (req, res) => {
       jobId: job.id,
       filename: job.filename,
       totalFiles: job.total_files,
-      status: job.status, // 'pending' | 'extracting' | 'parsing' | 'inserting' | 'completed' | 'completed_with_errors' | 'failed'
+      status: job.status, // pending/processing states plus completed, completed_with_errors, failed, cancelled
       progress,
       logsProcessed: job.processed_lines,
       logsTotal: job.total_lines,
@@ -932,10 +963,59 @@ router.get("/jobs/:id/status", async (req, res) => {
       completedAt: job.completed_at,
       errorMessage: job.error_message,
       importSummary,
+      cancelRequested: Boolean(job.cancel_requested_at),
       workerStatus: workerStatus.status
     });
   } catch (_e) {
     if (!res.headersSent) res.status(500).json({ error: "Erreur serveur" });
+  }
+});
+
+// ── POST /jobs/:id/cancel ─────────────────────────────────────────────────────
+router.post("/jobs/:id/cancel", async (req, res) => {
+  try {
+    const scope = userScope(req);
+    const [rows] = await pool.execute(
+      "SELECT id, status, cancel_requested_at FROM import_jobs WHERE id = ?" + scope.sql,
+      [req.params.id, ...scope.params],
+    );
+    if (!rows.length) return res.status(404).json({ error: "Job non trouvé" });
+
+    const terminalStatuses = new Set(['completed', 'completed_with_errors', 'failed', 'cancelled']);
+    if (terminalStatuses.has(rows[0].status)) {
+      return res.json({ jobId: rows[0].id, status: rows[0].status, cancelRequested: false, alreadyTerminal: true });
+    }
+
+    await pool.execute(
+      `UPDATE import_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, NOW()), updated_at = NOW()
+       WHERE id = ?${scope.sql} AND status NOT IN ('completed', 'completed_with_errors', 'failed', 'cancelled')`,
+      [req.params.id, ...scope.params],
+    );
+    const cancelledWhileQueued = await importWorker.cancelQueuedJob(req.params.id);
+    if (!cancelledWhileQueued && importWorker.getJobStatus(req.params.id).status === 'unknown') {
+      await pool.execute(
+        `UPDATE import_jobs SET status = 'cancelled', processed_lines = 0, successful_lines = 0,
+         skipped_lines = 0, error_count = 0, error_message = 'Import annulé avant son démarrage.',
+         import_summary = ?, completed_at = NOW(), updated_at = NOW()
+         WHERE id = ?${scope.sql} AND cancel_requested_at IS NOT NULL
+         AND status NOT IN ('completed', 'completed_with_errors', 'failed', 'cancelled')`,
+        [JSON.stringify({ total: 0, processed: 0, inserted: 0, skipped: 0, errors: 0, partial: true }), req.params.id, ...scope.params],
+      );
+    }
+    const [updatedRows] = await pool.execute(
+      "SELECT status, cancel_requested_at FROM import_jobs WHERE id = ?" + scope.sql,
+      [req.params.id, ...scope.params],
+    );
+    const job = updatedRows[0];
+    res.json({
+      jobId: req.params.id,
+      status: job.status,
+      cancelRequested: Boolean(job.cancel_requested_at) && job.status !== 'cancelled',
+      cancelledWhileQueued,
+    });
+  } catch (error) {
+    logger.error({ event: 'import_cancel_request_failed', jobId: req.params.id, error: error.message }, '[IMPORT]');
+    if (!res.headersSent) res.status(500).json({ error: "Erreur lors de l’annulation de l’import" });
   }
 });
 
@@ -973,7 +1053,7 @@ router.get("/jobs/:id/summary", async (req, res) => {
     let missing_user = 0;
     let missing_module = 0;
 
-    if (["completed", "completed_with_errors"].includes(job.status) && total > 0) {
+    if (["completed", "completed_with_errors", "cancelled"].includes(job.status) && total > 0) {
       const [stats] = await pool.execute(
         `SELECT
           COALESCE(SUM(CASE WHEN target_user IS NULL THEN 1 ELSE 0 END), 0) as cnt_missing_user,
@@ -1004,6 +1084,7 @@ router.get("/jobs/:id/summary", async (req, res) => {
       errors,
       status: job.status,
       error_message: job.error_message || null,
+      partial: Boolean(importDetails?.partial),
       rejectedLineCount: importDetails?.rejectedLineCount || 0,
       rejectedLines: importDetails?.rejectedLines || [],
       rejectedLineDetailsTruncated: importDetails?.rejectedLineDetailsTruncated || 0,

@@ -26,6 +26,14 @@ const UPLOAD_DEPOT_DIR = path.resolve(process.cwd(), process.env.UPLOAD_DEPOT_DI
 // Chemin ASCII uniquement (évite les échecs mkdir/rename sur Linux/Render)
 const UPLOAD_TRAITED_DIR = path.resolve(process.cwd(), process.env.UPLOAD_TRAITED_DIR || path.join('uploads', 'processed'));
 
+class ImportCancelledError extends Error {
+  constructor(jobId) {
+    super('Import annulé à la demande de l’utilisateur. Les lignes déjà importées sont conservées.');
+    this.name = 'ImportCancelledError';
+    this.jobId = jobId;
+  }
+}
+
 // Créer les répertoires au démarrage
 [UPLOAD_DEPOT_DIR, UPLOAD_TRAITED_DIR].forEach(dir => {
   if (!fs.existsSync(dir)) {
@@ -69,6 +77,35 @@ class ImportWorker {
     this.process();
   }
 
+  async cancelQueuedJob(jobId) {
+    const index = this.queue.findIndex(job => String(job.jobId) === String(jobId));
+    if (index < 0) return false;
+
+    const [job] = this.queue.splice(index, 1);
+    try {
+      if (job.sourcePath && fs.existsSync(job.sourcePath)) fs.unlinkSync(job.sourcePath);
+    } catch (error) {
+      logger.warn({ event: 'queued_import_file_cleanup_failed', jobId, error: error.message }, '[IMPORT-WORKER]');
+    }
+
+    const summary = JSON.stringify({ total: 0, processed: 0, inserted: 0, skipped: 0, errors: 0, partial: true });
+    await pool.execute(
+      `UPDATE import_jobs SET status = 'cancelled', processed_lines = 0, successful_lines = 0,
+       skipped_lines = 0, error_count = 0, error_message = ?, import_summary = ?,
+       completed_at = NOW(), updated_at = NOW()
+       WHERE id = ? AND cancel_requested_at IS NOT NULL AND status NOT IN ('completed', 'completed_with_errors', 'failed', 'cancelled')`,
+      ['Import annulé avant son démarrage.', summary, jobId]
+    );
+    this.activeJobs.set(jobId, { status: 'cancelled', completedAt: Date.now(), processedLines: 0, successfulLines: 0 });
+    logger.info({ event: 'queued_import_cancelled', jobId }, '[IMPORT-WORKER]');
+    return true;
+  }
+
+  async isCancellationRequested(jobId) {
+    const [rows] = await pool.execute('SELECT cancel_requested_at FROM import_jobs WHERE id = ?', [jobId]);
+    return Boolean(rows[0]?.cancel_requested_at);
+  }
+
   // Traiter les jobs en parallèle
   async process() {
     logger.info({ event: 'worker_process_called', processing: this.processing, queue_length: this.queue.length, concurrency: this.concurrency }, '[IMPORT-WORKER]');
@@ -95,6 +132,39 @@ class ImportWorker {
   async handleJob({ jobId, sourcePath, filename, userId, source, service, locale }) {
     let filePath = null;
     let extractionDirectory = null;
+    let uniqueFilename = null;
+    let totalLines = 0;
+    let processedFiles = 0;
+    let streamingStarted = false;
+    let streamingStats = { processedLines: 0, successfulLines: 0, skippedLines: 0, errorCount: 0 };
+    let jsonlRejectedLineCount = 0;
+    const jsonlRejectedLines = [];
+    const fileParseErrors = [];
+    const MAX_REJECTED_LINE_DETAILS = 100;
+    const recordJsonlParseError = (fileName, issue) => {
+      jsonlRejectedLineCount++;
+      totalLines++;
+      streamingStats.processedLines++;
+      streamingStats.errorCount++;
+      if (jsonlRejectedLines.length < MAX_REJECTED_LINE_DETAILS) {
+        jsonlRejectedLines.push({
+          filename: path.basename(fileName || filename),
+          lineNumber: issue.lineNumber,
+          reason: issue.reason,
+        });
+      }
+    };
+    const buildImportSummary = ({ partial = false } = {}) => ({
+      total: totalLines,
+      processed: streamingStats.processedLines,
+      inserted: streamingStats.successfulLines,
+      skipped: streamingStats.skippedLines,
+      errors: streamingStats.errorCount,
+      partial,
+      rejectedLineCount: jsonlRejectedLineCount,
+      rejectedLines: jsonlRejectedLines,
+      rejectedLineDetailsTruncated: Math.max(0, jsonlRejectedLineCount - jsonlRejectedLines.length),
+    });
     try {
       this.activeJobs.set(jobId, { status: 'processing', startedAt: Date.now() });
 
@@ -102,8 +172,9 @@ class ImportWorker {
       // Keep worker states within the deployed import_jobs enum. Older Docker
       // volumes may not have the optional 'depositing'/'counting' enum values.
       await this.updateJobStatus(jobId, 'processing', 0, 0);
+      if (await this.isCancellationRequested(jobId)) throw new ImportCancelledError(jobId);
 
-      const uniqueFilename = `${jobId}_${path.basename(filename)}`;
+      uniqueFilename = `${jobId}_${path.basename(filename)}`;
       filePath = path.join(UPLOAD_DEPOT_DIR, uniqueFilename);
       try {
         fs.renameSync(sourcePath, filePath);
@@ -171,29 +242,8 @@ class ImportWorker {
       // ÉTAPE 3: PARSING - Parser les fichiers (séparé du décompte)
       await this.updateJobStatus(jobId, 'parsing', 0, 0);
 
-      let totalLines = 0;
-      let streamingStats = { processedLines: 0, successfulLines: 0, skippedLines: 0, errorCount: 0 };
-      let streamingStarted = false;
-      let processedFiles = 0;
-      const fileParseErrors = [];
-      let jsonlRejectedLineCount = 0;
-      const jsonlRejectedLines = [];
-      const MAX_REJECTED_LINE_DETAILS = 100;
-      const recordJsonlParseError = (fileName, issue) => {
-        jsonlRejectedLineCount++;
-        totalLines++;
-        streamingStats.processedLines++;
-        streamingStats.errorCount++;
-        if (jsonlRejectedLines.length < MAX_REJECTED_LINE_DETAILS) {
-          jsonlRejectedLines.push({
-            filename: path.basename(fileName || filename),
-            lineNumber: issue.lineNumber,
-            reason: issue.reason,
-          });
-        }
-      };
-
       for (let fileIndex = 0; fileIndex < filesToProcess.length; fileIndex++) {
+        if (await this.isCancellationRequested(jobId)) throw new ImportCancelledError(jobId);
         const file = filesToProcess[fileIndex];
         if (file.path && isArchive(file.filename)) {
           const currentDepth = Number(file.archiveDepth) || 0;
@@ -289,6 +339,7 @@ class ImportWorker {
                 : undefined,
             });
           } catch (parseError) {
+            if (parseError instanceof ImportCancelledError) throw parseError;
             logger.warn({ event: 'parsing_error', jobId, file: file.filename, error: parseError.message });
             if (detectedFormat === 'java' && isLargeContent) throw parseError;
             fileParseErrors.push({ filename: file.filename, error: parseError.message });
@@ -313,6 +364,7 @@ class ImportWorker {
             );
           }
         } catch (e) {
+          if (e instanceof ImportCancelledError) throw e;
           logger.error({ event: 'file_processing_error', jobId, file: file.filename, error: e.message });
           fileParseErrors.push({ filename: file.filename, error: e.message });
           streamingStats.errorCount++;
@@ -338,25 +390,17 @@ class ImportWorker {
           (jsonlRejectedLineCount > rejectedLinePreview.length ? `, et ${jsonlRejectedLineCount - rejectedLinePreview.length} autre(s)` : '')
         : null;
       const importErrorMessage = [rejectedLineMessage, fileErrorMessage].filter(Boolean).join('; ').slice(0, 1000) || null;
-
-      const buildImportSummary = ({ processedLines = 0, successfulLines = 0, skippedLines = 0, errorCount = 0 } = {}) => ({
-        total: totalLines,
-        processed: processedLines,
-        inserted: successfulLines,
-        skipped: skippedLines,
-        errors: errorCount,
-        rejectedLineCount: jsonlRejectedLineCount,
-        rejectedLines: jsonlRejectedLines,
-        rejectedLineDetailsTruncated: Math.max(0, jsonlRejectedLineCount - jsonlRejectedLines.length),
-      });
+      if (await this.isCancellationRequested(jobId)) throw new ImportCancelledError(jobId);
 
       if (totalLines === 0) {
         const finalStatus = fileParseErrors.length ? 'failed' : 'completed';
-        await this.updateJobStatus(jobId, finalStatus, 0, fileParseErrors.length, 0, 0);
-        await pool.execute(
-          'UPDATE import_jobs SET completed_at = NOW(), error_message = ?, import_summary = ? WHERE id = ?',
-          [importErrorMessage || 'Aucun journal valide détecté.', JSON.stringify(buildImportSummary({ errorCount: fileParseErrors.length })), jobId]
+        const [result] = await pool.execute(
+          `UPDATE import_jobs SET status = ?, processed_lines = 0, successful_lines = 0, skipped_lines = 0,
+           error_count = ?, completed_at = NOW(), error_message = ?, import_summary = ?, updated_at = NOW()
+           WHERE id = ? AND cancel_requested_at IS NULL`,
+          [finalStatus, fileParseErrors.length, importErrorMessage || 'Aucun journal valide détecté.', JSON.stringify(buildImportSummary()), jobId]
         );
+        if (!Number(result.affectedRows)) throw new ImportCancelledError(jobId);
         // Déplacer vers traité même si vide
         await this.moveToTreated(filePath, uniqueFilename);
         return;
@@ -380,15 +424,22 @@ class ImportWorker {
         : errorCount > 0
           ? 'completed_with_errors'
           : 'completed';
-      await this.updateJobStatus(jobId, finalStatus, processedLines, errorCount, successfulLines, skippedLines);
-      await pool.execute(
-        `UPDATE import_jobs SET completed_at = NOW(), error_message = ?, import_summary = ? WHERE id = ?`,
+      const [finalizeResult] = await pool.execute(
+        `UPDATE import_jobs SET status = ?, processed_lines = ?, successful_lines = ?, skipped_lines = ?,
+         error_count = ?, completed_at = NOW(), error_message = ?, import_summary = ?, updated_at = NOW()
+         WHERE id = ? AND cancel_requested_at IS NULL`,
         [
+          finalStatus,
+          processedLines,
+          successfulLines,
+          skippedLines,
+          errorCount,
           finalStatus === 'failed' ? (importErrorMessage || 'Aucune ligne n’a pu être enregistrée.') : importErrorMessage,
-          JSON.stringify(buildImportSummary({ processedLines, successfulLines, skippedLines, errorCount })),
+          JSON.stringify(buildImportSummary()),
           jobId,
         ]
       );
+      if (!Number(finalizeResult.affectedRows)) throw new ImportCancelledError(jobId);
 
       logger.info({
         event: finalStatus === 'completed' ? 'import_completed' : finalStatus === 'failed' ? 'import_failed' : 'import_completed_with_errors',
@@ -413,6 +464,43 @@ class ImportWorker {
       if (processedLines > 0) await invalidateDashboard(userId);
 
     } catch (error) {
+      if (error instanceof ImportCancelledError) {
+        if (error.partialStats) streamingStats = { ...streamingStats, ...error.partialStats };
+        const processedLines = streamingStats.processedLines;
+        const successfulLines = streamingStats.successfulLines;
+        const skippedLines = streamingStats.skippedLines;
+        const errorCount = streamingStats.errorCount;
+        const cancelMessage = 'Import annulé à la demande de l’utilisateur. Les lignes déjà importées sont conservées.';
+        const summary = JSON.stringify(buildImportSummary({ partial: true }));
+        try {
+          if (successfulLines > 0) {
+            const returnGapDays = Number.parseInt(process.env.ERROR_RETURN_GAP_DAYS || '7', 10);
+            await refreshErrorGroupsForImport(pool, userId, jobId, returnGapDays);
+            await invalidateDashboard(userId);
+          }
+        } catch (refreshError) {
+          logger.warn({ event: 'cancelled_import_refresh_failed', jobId, error: refreshError.message }, '[IMPORT-WORKER]');
+        }
+        await pool.execute(
+          `UPDATE import_jobs SET status = 'cancelled', total_lines = ?, total_files = ?, processed_lines = ?,
+           successful_lines = ?, skipped_lines = ?, error_count = ?, error_message = ?, import_summary = ?,
+           completed_at = NOW(), updated_at = NOW()
+           WHERE id = ? AND cancel_requested_at IS NOT NULL AND status NOT IN ('completed', 'completed_with_errors', 'failed', 'cancelled')`,
+          [totalLines, processedFiles, processedLines, successfulLines, skippedLines, errorCount, cancelMessage, summary, jobId]
+        );
+        if (filePath) await this.moveToTreated(filePath, uniqueFilename || path.basename(filePath));
+        else if (sourcePath && fs.existsSync(sourcePath)) {
+          try { fs.unlinkSync(sourcePath); } catch (cleanupError) {
+            logger.warn({ event: 'cancelled_import_source_cleanup_failed', jobId, error: cleanupError.message }, '[IMPORT-WORKER]');
+          }
+        }
+        this.activeJobs.set(jobId, {
+          status: 'cancelled', completedAt: Date.now(), totalLines, processedLines,
+          successfulLines, skippedLines, errorCount, partial: true,
+        });
+        logger.info({ event: 'import_cancelled', jobId, totalLines, processedLines, successfulLines, skippedLines, errorCount });
+        return;
+      }
       logger.error({ event: 'import_failed', jobId, error: error.message, code: error.code });
 
       let errorMessage = error.message;
@@ -425,11 +513,40 @@ class ImportWorker {
         }
       }
 
-      await pool.execute(
+      const [failureResult] = await pool.execute(
         `UPDATE import_jobs SET status = 'failed', error_message = ?, completed_at = NOW(), updated_at = NOW()
-         WHERE id = ?`,
+         WHERE id = ? AND cancel_requested_at IS NULL`,
         [errorMessage.substring(0, 1000), jobId]
       );
+
+      if (!Number(failureResult.affectedRows) && await this.isCancellationRequested(jobId)) {
+        if (error.partialStats) streamingStats = { ...streamingStats, ...error.partialStats };
+        const processedLines = streamingStats.processedLines;
+        const successfulLines = streamingStats.successfulLines;
+        const skippedLines = streamingStats.skippedLines;
+        const errorCount = streamingStats.errorCount;
+        const cancelMessage = 'Import annulé à la demande de l’utilisateur. Les lignes déjà importées sont conservées.';
+        await pool.execute(
+          `UPDATE import_jobs SET status = 'cancelled', total_lines = ?, total_files = ?, processed_lines = ?,
+           successful_lines = ?, skipped_lines = ?, error_count = ?, error_message = ?, import_summary = ?,
+           completed_at = NOW(), updated_at = NOW()
+           WHERE id = ? AND cancel_requested_at IS NOT NULL AND status NOT IN ('completed', 'completed_with_errors', 'failed', 'cancelled')`,
+          [totalLines, processedFiles, processedLines, successfulLines, skippedLines, errorCount, cancelMessage,
+            JSON.stringify(buildImportSummary({ partial: true })), jobId]
+        );
+        if (filePath) await this.moveToTreated(filePath, uniqueFilename || path.basename(filePath));
+        else if (sourcePath && fs.existsSync(sourcePath)) {
+          try { fs.unlinkSync(sourcePath); } catch (cleanupError) {
+            logger.warn({ event: 'cancelled_import_source_cleanup_failed', jobId, error: cleanupError.message }, '[IMPORT-WORKER]');
+          }
+        }
+        this.activeJobs.set(jobId, {
+          status: 'cancelled', completedAt: Date.now(), totalLines, processedLines,
+          successfulLines, skippedLines, errorCount, partial: true,
+        });
+        logger.info({ event: 'import_cancelled_after_error', jobId, totalLines, processedLines, successfulLines, skippedLines, errorCount });
+        return;
+      }
 
       this.activeJobs.set(jobId, {
         status: 'failed',
@@ -461,8 +578,8 @@ class ImportWorker {
     let errorCount = Number(initialStats.errorCount) || 0;
 
     const conn = await pool.getConnection();
+    let transactionOpen = false;
     try {
-      await conn.beginTransaction();
       const columns = `raw_log, timestamp, created_time, timezone, log_level, source, source_server, source_system,
         service, message, normalized_message, event_type, fingerprint, user_id, source_type, ingested_realtime,
         client_ip, module, error_type, stack_trace, target_user, parser_format, timestamp_inferred,
@@ -472,6 +589,9 @@ class ImportWorker {
 
       let batchIndex = 0;
       for (let start = 0; start < logs.length; start += batchSize) {
+        if (await this.isCancellationRequested(jobId)) throw new ImportCancelledError(jobId);
+        await conn.beginTransaction();
+        transactionOpen = true;
         batchIndex++;
         const end = Math.min(start + batchSize, logs.length);
         const isLastBatch = end >= logs.length;
@@ -578,7 +698,7 @@ class ImportWorker {
           await this.updateJobStatus(jobId, 'inserting', processedLines, errorCount, successfulLines, skippedLines, conn);
         }
         await conn.commit();
-        if (end < logs.length) await conn.beginTransaction();
+        transactionOpen = false;
       }
 
       logger.info({
@@ -592,7 +712,10 @@ class ImportWorker {
       return { processedLines, successfulLines, skippedLines, errorCount };
 
     } catch (e) {
-      await conn.rollback();
+      if (transactionOpen) await conn.rollback();
+      if (e instanceof ImportCancelledError) {
+        e.partialStats = { processedLines, successfulLines, skippedLines, errorCount };
+      }
       throw e;
     } finally {
       conn.release();

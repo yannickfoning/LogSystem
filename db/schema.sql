@@ -139,7 +139,7 @@ DROP TABLE IF EXISTS `import_jobs`;
 CREATE TABLE `import_jobs` (
   `id` VARCHAR(36) PRIMARY KEY,
   `filename` VARCHAR(255),
-  `status` ENUM('pending','depositing','extracting','parsing','counting','inserting','processing','completed','failed','completed_with_errors') DEFAULT 'pending',
+  `status` ENUM('pending','depositing','extracting','parsing','counting','inserting','processing','completed','failed','completed_with_errors','cancelled') DEFAULT 'pending',
   `total_lines` INT DEFAULT 0,
   `processed_lines` INT DEFAULT 0,
   `successful_lines` INT DEFAULT 0,
@@ -153,6 +153,7 @@ CREATE TABLE `import_jobs` (
   `file_hash` VARCHAR(64) DEFAULT NULL,
   `import_ip_address` VARCHAR(45) DEFAULT NULL,
   `import_summary` JSON DEFAULT NULL,
+  `cancel_requested_at` DATETIME DEFAULT NULL,
   `started_at` DATETIME,
   `completed_at` DATETIME,
   `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,

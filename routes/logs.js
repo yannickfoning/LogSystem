@@ -12,6 +12,40 @@ router.use(requireAuth);
 const MAX_LIMIT = 500;
 const DEFAULT_LIMIT = 50;
 const LOG_COLUMNS = 'id, timestamp, created_time, imported_at, log_level, source, source_server, source_system, service, message, normalized_message, event_type, error_type, fingerprint, user_id, target_user, module, parser_format, timestamp_inferred, created_at, file_created_at, source_type, ingested_realtime';
+const MATCH_EXPRESSION = 'MATCH(message, normalized_message) AGAINST(? IN BOOLEAN MODE)';
+
+function isSearchSchemaError(error) {
+  return /Unknown column|FULLTEXT|UnknownType:\s*\*ast\.MatchAgainst/i.test(error?.message || '');
+}
+
+function applySearchFallback(sql, params) {
+  const matchOffset = sql.indexOf(MATCH_EXPRESSION);
+  if (matchOffset < 0) return null;
+
+  const paramIndex = (sql.slice(0, matchOffset).match(/\?/g) || []).length;
+  const searchTerm = String(params[paramIndex] ?? '').replace(/\*+$/, '');
+  const escapedTerm = searchTerm.replace(/[\\%_]/g, '\\$&');
+  const pattern = `%${escapedTerm}%`;
+  const fallbackSql = sql.replace(
+    MATCH_EXPRESSION,
+    '(message LIKE ? OR normalized_message LIKE ?)'
+  );
+  const fallbackParams = [...params];
+  fallbackParams.splice(paramIndex, 1, pattern, pattern);
+  return { sql: fallbackSql, params: fallbackParams };
+}
+
+async function executeSearchAware(sql, params) {
+  try {
+    return await pool.execute(sql, params);
+  } catch (error) {
+    if (!isSearchSchemaError(error)) throw error;
+    const fallback = applySearchFallback(sql, params);
+    if (!fallback) throw error;
+    logger.warn({ event: 'logs_search_fallback', error: error.message }, '[LOGS]');
+    return pool.execute(fallback.sql, fallback.params);
+  }
+}
 
 // ── Helper : filtres SQL partagés ─────────────────────────────────────────────
 function buildFilters(query, userScopeFilter, useImportedAtForDateRange = false) {
@@ -61,7 +95,7 @@ function buildFilters(query, userScopeFilter, useImportedAtForDateRange = false)
     if (safeSearch.length > 0) {
       // Tente d'abord FULLTEXT sur message/normalized_message, complète avec LIKE sur les autres colonnes
       sql += ' AND (MATCH(message, normalized_message) AGAINST(? IN BOOLEAN MODE) OR source LIKE ? OR source_server LIKE ? OR service LIKE ? OR target_user LIKE ? OR error_type LIKE ?)';
-      const like = '%' + safeSearch + '%';
+      const like = '%' + safeSearch.replace(/[\\%_]/g, '\\$&') + '%';
       params.push(safeSearch + '*', like, like, like, like, like);
     }
   }
@@ -89,7 +123,7 @@ router.get('/export/csv', async (req, res) => {
   try {
     const userScopeFilter = userScope(req);
     const { sql: filters, params } = buildFilters(req.query, userScopeFilter);
-    const [rows] = await pool.execute(
+    const [rows] = await executeSearchAware(
       `SELECT id, timestamp, imported_at, log_level, source, source_server, service, event_type, error_type, fingerprint, target_user, message FROM logs WHERE 1=1 ${filters} ORDER BY timestamp DESC LIMIT 10000`,
       params
     );
@@ -119,14 +153,14 @@ router.get('/export/pdf', async (req, res) => {
     const userScopeFilter = userScope(req);
     const { sql: filters, params } = buildFilters(req.query, userScopeFilter);
     const MAX_PDF_ROWS = 10000;
-    const [countRows] = await pool.execute(
+    const [countRows] = await executeSearchAware(
       `SELECT COUNT(*) as cnt FROM logs WHERE 1=1 ${filters}`,
       params
     );
     if (countRows[0].cnt > MAX_PDF_ROWS) {
       return res.status(422).json({ error: 'Trop de résultats pour PDF. Max 10K. Affinez votre recherche.' });
     }
-    const [rows] = await pool.execute(
+    const [rows] = await executeSearchAware(
       `SELECT id, timestamp, imported_at, log_level, source, source_server, service, event_type, error_type, fingerprint, target_user, file_created_at, message FROM logs WHERE 1=1 ${filters} ORDER BY timestamp DESC LIMIT ${MAX_PDF_ROWS}`,
       params
     );
@@ -157,7 +191,7 @@ router.get('/counts', async (req, res) => {
   try {
     const userScopeFilter = userScope(req);
     const { sql: filters, params } = buildFilters(req.query, userScopeFilter);
-    const [eventTypes] = await pool.execute(
+    const [eventTypes] = await executeSearchAware(
       `SELECT COALESCE(event_type, 'Inconnu') as label, COUNT(*) as cnt
        FROM logs
        WHERE 1=1 ${filters}
@@ -166,7 +200,7 @@ router.get('/counts', async (req, res) => {
        LIMIT 20`,
       params
     );
-    const [errorTypes] = await pool.execute(
+    const [errorTypes] = await executeSearchAware(
       `SELECT COALESCE(error_type, 'Inconnu') as label, COUNT(*) as cnt,
               MIN(timestamp) as first_seen, MAX(timestamp) as last_seen,
               COUNT(DISTINCT fingerprint) as fingerprints,
@@ -178,7 +212,7 @@ router.get('/counts', async (req, res) => {
        LIMIT 20`,
       params
     );
-    const [fingerprints] = await pool.execute(
+    const [fingerprints] = await executeSearchAware(
       `SELECT COALESCE(fingerprint, 'Sans empreinte') as label, COUNT(*) as cnt,
               MIN(timestamp) as first_seen, MAX(timestamp) as last_seen,
               MAX(error_type) as error_type, MAX(source_server) as source_server
@@ -189,7 +223,7 @@ router.get('/counts', async (req, res) => {
        LIMIT 20`,
       params
     );
-    const [sourceServers] = await pool.execute(
+    const [sourceServers] = await executeSearchAware(
       `SELECT COALESCE(source_server, source, 'Inconnu') as label, COUNT(*) as cnt
        FROM logs
        WHERE 1=1 ${filters}
@@ -222,14 +256,14 @@ router.get('/', async (req, res) => {
 
     // Pagination par page (page Recherche)
     if (pageVal > 0 && !last_id) {
-      const [totalRows] = await pool.execute(
+      const [totalRows] = await executeSearchAware(
         `SELECT COUNT(*) as total FROM logs WHERE 1=1 ${filterSql}`,
         filterParams
       );
       const total = totalRows[0].total;
       const pages = Math.max(1, Math.ceil(total / limitVal));
       const offset = (pageVal - 1) * limitVal;
-      const [rows] = await pool.execute(
+      const [rows] = await executeSearchAware(
         `SELECT ${LOG_COLUMNS} FROM logs WHERE 1=1 ${filterSql} ORDER BY ${sortBy} ${orderBy} LIMIT ${limitVal} OFFSET ${offset}`,
         filterParams
       );
@@ -248,7 +282,7 @@ router.get('/', async (req, res) => {
     }
     sql += ` ORDER BY ${sortBy} ${orderBy} LIMIT ${limitVal + 1}`;
 
-    const [rows] = await pool.execute(sql, params);
+    const [rows] = await executeSearchAware(sql, params);
 
     const hasMore = rows.length > limitVal;
     const data = hasMore ? rows.slice(0, limitVal) : rows;
@@ -432,7 +466,7 @@ router.get('/directory', async (req, res) => {
     const userScopeFilter = userScope(req);
     const { sql: filters, params } = buildFilters(req.query, userScopeFilter);
     const limit = Math.min(Math.max(parseInt(req.query.limit || '100', 10), 1), 500);
-    const [rows] = await pool.execute(
+    const [rows] = await executeSearchAware(
       `SELECT
          COALESCE(source_server, source, 'Inconnu') as source_server,
          COALESCE(service, 'Inconnu') as service,

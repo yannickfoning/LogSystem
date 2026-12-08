@@ -9,6 +9,7 @@ import { searchLimiter } from '../../lib/rateLimiter.js';
 let _recommendationsCache = null;
 let _recommendationsCacheAt = 0;
 const RECOMMENDATIONS_CACHE_TTL_MS = 60 * 1000;
+const SEARCH_QUERY_BY_PARAMS = new WeakMap();
 
 async function loadActiveRecommendations() {
   const now = Date.now();
@@ -198,6 +199,7 @@ function appendTextSearch(whereConditions, params, query) {
 
   const fullTextTerms = trimmedQuery.match(/[\p{L}\p{N}_]+/gu) || [];
   const booleanQuery = fullTextTerms.map(term => `+${term}*`).join(' ');
+  SEARCH_QUERY_BY_PARAMS.set(params, trimmedQuery);
   whereConditions.push('MATCH(message, normalized_message) AGAINST(? IN BOOLEAN MODE)');
   params.push(booleanQuery);
 }
@@ -210,8 +212,8 @@ function applySearchFallback(whereClause, params) {
   // Text-search parameters can be followed by metadata/date filters. Replace
   // the value at the SQL placeholder position so those filters stay aligned.
   const paramIndex = (whereClause.slice(0, matchOffset).match(/\?/g) || []).length;
-  const query = String(params[paramIndex] ?? '');
-  const terms = query.match(/[\p{L}\p{N}_]+/gu) || [];
+  const query = SEARCH_QUERY_BY_PARAMS.get(params) || String(params[paramIndex] ?? '');
+  const terms = query.trim().split(/\s+/).filter(Boolean);
   const fallback = buildLiteralSearch(terms);
   const fbWhere = whereClause.replace(matchExpression, fallback.sql);
   const fbParams = [...params];
@@ -220,7 +222,7 @@ function applySearchFallback(whereClause, params) {
 }
 
 function isSearchSchemaError(err) {
-  return /Unknown column|FULLTEXT/i.test(err?.message || '');
+  return /Unknown column|FULLTEXT|UnknownType:\s*\*ast\.MatchAgainst/i.test(err?.message || '');
 }
 
 async function runCountQuery(whereClause, params) {

@@ -124,6 +124,7 @@
                         <div class="progress-fill" id="progress-fill"></div>
                     </div>
                     <div class="progress-status" id="progress-status">Initialisation...</div>
+                    <button type="button" id="cancel-import-btn" class="btn btn-secondary" style="margin-top: 12px;">Annuler l’import</button>
                 </div>
 
                 <div class="import-success" id="import-success" style="display: none;">
@@ -140,6 +141,19 @@
                 <div class="card-header" data-i18n="import.recent">
                     Imports récents
                 </div>
+                <div class="import-history-filters" style="display:flex; flex-wrap:wrap; gap:10px; margin: 12px 0;">
+                    <input type="search" id="jobs-search" placeholder="Filtrer par nom de fichier" aria-label="Filtrer par nom de fichier" />
+                    <select id="jobs-status" aria-label="Filtrer par statut">
+                        <option value="all">Tous les statuts</option>
+                        <option value="pending">En attente</option>
+                        <option value="active">En cours</option>
+                        <option value="completed">Terminé</option>
+                        <option value="completed_with_errors">Terminé avec erreurs</option>
+                        <option value="cancelled">Annulé</option>
+                        <option value="failed">Échoué</option>
+                    </select>
+                    <button type="button" id="jobs-filter-btn" class="btn btn-secondary">Filtrer</button>
+                </div>
                 <div class="table-wrapper">
                     <table>
                         <thead>
@@ -149,10 +163,22 @@
                                 <th data-i18n="import.lines">Lignes</th>
                                 <th data-i18n="import.errors">Erreurs</th>
                                 <th data-i18n="common.timestamp">Date</th>
+                                <th>Actions</th>
                             </tr>
                         </thead>
                         <tbody id="jobs-body"></tbody>
                     </table>
+                </div>
+                <div id="jobs-pagination" style="display:flex; align-items:center; justify-content:flex-end; gap:12px; margin-top:12px;">
+                    <button type="button" id="jobs-prev" class="btn btn-secondary">Précédent</button>
+                    <span id="jobs-page-label">Page 1 / 1</span>
+                    <button type="button" id="jobs-next" class="btn btn-secondary">Suivant</button>
+                </div>
+                <div id="job-detail" class="card" style="display:none; margin-top:16px;">
+                    <div class="card-header"><span id="job-detail-title">Détail de l’import</span>
+                        <button type="button" id="job-detail-close" class="btn btn-secondary">Fermer</button>
+                    </div>
+                    <div id="job-detail-content"></div>
                 </div>
             </div>
         </main>
@@ -174,6 +200,9 @@
     var currentJobIds = [];
     var pollTimer = null;
     var pollInFlight = false;
+    var jobsPage = 1;
+    var jobsTotalPages = 1;
+    var jobsSearchTimer = null;
     var maxFiles = 10;
     var dropZone = document.getElementById("drop-zone");
     var fileInput = document.getElementById("file-input");
@@ -288,6 +317,9 @@
         document.getElementById("progress-fill").classList.remove("progress-indeterminate");
         document.getElementById("progress-fill").style.width = "0%";
         document.getElementById("progress-percentage").textContent = "0%";
+        var cancelButton = document.getElementById("cancel-import-btn");
+        cancelButton.disabled = false;
+        cancelButton.textContent = "Annuler l’import";
     }
 
     function restoreImportButton() {
@@ -307,7 +339,8 @@
             pending: "En attente…",
             extracting: "Extraction des fichiers…",
             parsing: "Analyse des journaux…",
-            inserting: "Enregistrement des journaux…"
+            inserting: "Enregistrement des journaux…",
+            cancelled: "Import annulé"
         };
         if (total > 0 && !job.progressIndeterminate) {
             fill.classList.remove("progress-indeterminate");
@@ -321,17 +354,18 @@
             status.textContent = labels[job.status] || "Traitement en cours…";
             if (processed > 0) status.textContent += " — " + processed.toLocaleString() + " lignes traitées";
         }
+        if (job.cancelRequested) status.textContent = "Annulation demandée — arrêt après le lot en cours.";
     }
 
     function isTerminalStatus(status) {
-        return status === "completed" || status === "completed_with_errors" || status === "failed";
+        return status === "completed" || status === "completed_with_errors" || status === "failed" || status === "cancelled";
     }
 
     function completeJob(job) {
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = null;
         currentJobIds = [];
-        progress.style.display = "none";
+        resetProgress();
         success.style.display = "block";
         var hasFailures = Boolean(job.hasFailures);
         var inserted = Number(job.insertedLines) || 0;
@@ -339,15 +373,19 @@
         var errors = Number(job.errorCount) || 0;
         var filesProcessed = Number(job.totalFiles) || 0;
         var fileWarnings = Array.isArray(job.fileWarnings) ? job.fileWarnings : [];
-        document.querySelector("#import-success .success-icon").textContent = hasFailures || fileWarnings.length ? "⚠️" : "✅";
+        var wasCancelled = Boolean(job.wasCancelled);
+        document.querySelector("#import-success .success-icon").textContent = hasFailures || wasCancelled || fileWarnings.length ? "⚠️" : "✅";
         document.querySelector("#import-success h3").textContent = hasFailures
             ? tr("import.interrupted_title", "Import interrompu")
+            : wasCancelled
+                ? "Import annulé"
             : fileWarnings.length
                 ? tr("import.completed_with_warnings_title", "Import terminé avec des avertissements")
                 : tr("import.success_title", "Import terminé !");
         var warnings = fileWarnings.length
             ? " " + tr("import.files_to_check", "Fichiers à vérifier :") + " " + fileWarnings.join(" ; ")
             : "";
+        if (wasCancelled) warnings += " Import annulé : les lignes déjà importées sont conservées.";
         document.getElementById("import-success-message").textContent = tr(
             "import.summary.message",
             "{files} fichier(s) traité(s), {inserted} ligne(s) ajoutée(s), {skipped} doublon(s) ignoré(s), {errors} erreur(s).{warnings}",
@@ -358,8 +396,10 @@
         renderSelectedFiles();
         restoreImportButton();
         loadJobs();
-        showToast(hasFailures ? "error" : (fileWarnings.length ? "warning" : "success"), hasFailures
+        showToast(hasFailures ? "error" : (wasCancelled || fileWarnings.length ? "warning" : "success"), hasFailures
             ? tr("import.failed", "Import échoué")
+            : wasCancelled
+                ? "Import annulé ; les lignes déjà importées sont conservées."
             : fileWarnings.length
                 ? tr("import.completed_with_warnings", "Import terminé : certains fichiers sont à vérifier")
                 : tr("import.success", "Import terminé avec succès"));
@@ -392,15 +432,17 @@
 
             var processed = jobs.reduce(function (sum, job) { return sum + (Number(job.logsProcessed) || 0); }, 0);
             var total = jobs.reduce(function (sum, job) { return sum + (Number(job.logsTotal) || 0); }, 0);
-            var allCompleted = allFinished;
             var activeJob = jobs.find(function (job) {
                 return !isTerminalStatus(job.status);
             });
             var progressIndeterminate = !allFinished && jobs.some(function (job) {
                 return !isTerminalStatus(job.status) && !(Number(job.logsTotal) > 0);
             });
+            var allSucceeded = jobs.every(function (job) {
+                return job.status === "completed" || job.status === "completed_with_errors";
+            });
             updateProgress({
-                progress: allCompleted ? 100 : (!progressIndeterminate && total ? Math.round(processed / total * 100) : 0),
+                progress: allSucceeded ? 100 : (!progressIndeterminate && total ? Math.round(processed / total * 100) : 0),
                 logsProcessed: processed,
                 logsTotal: total,
                 progressIndeterminate: progressIndeterminate,
@@ -414,12 +456,15 @@
                     errorCount: jobs.reduce(function (sum, job) { return sum + (Number(job.errorCount) || 0); }, 0),
                     totalFiles: jobs.reduce(function (sum, job) { return sum + (Number(job.totalFiles) || 0); }, 0),
                     hasFailures: jobs.some(function (job) { return job.status === "failed"; }),
+                    wasCancelled: jobs.some(function (job) { return job.status === "cancelled"; }),
                     fileWarnings: jobs.map(function (job) {
                         return job.errorMessage
                             ? (job.filename || "Fichier") + ": " + job.errorMessage
                             : (job.status === "completed_with_errors"
                                 ? (job.filename || "Fichier") + ": " + (Number(job.errorCount) || 0) + " erreur(s), " + (Number(job.rejectedLineCount) || 0) + " ligne(s) JSONL rejetée(s)"
-                                : (job.status === "failed" ? (job.filename || "Fichier") + ": import echoue" : null));
+                                : (job.status === "cancelled"
+                                    ? (job.filename || "Fichier") + ": " + (Number(job.insertedLines) || 0) + " ligne(s) conservée(s), import annulé"
+                                    : (job.status === "failed" ? (job.filename || "Fichier") + ": import echoue" : null)));
                     }).filter(Boolean)
                 });
             }
@@ -437,11 +482,46 @@
         pollTimer = setInterval(function () { pollJobs(jobIds); }, 1500);
     }
 
+    async function cancelJob(jobId, button) {
+        if (!jobId) return;
+        if (button) {
+            button.disabled = true;
+            button.textContent = "Annulation…";
+        }
+        try {
+            var result = await api.post("/api/import/jobs/" + encodeURIComponent(jobId) + "/cancel", {});
+            if (result && result.alreadyTerminal) {
+                showToast("warning", "Cet import est déjà terminé.");
+            } else {
+                showToast("success", result && result.status === "cancelled"
+                    ? "Import annulé."
+                    : "Annulation demandée ; le lot en cours sera conservé.");
+            }
+            loadJobs(jobsPage);
+        } catch (error) {
+            if (button) {
+                button.disabled = false;
+                button.textContent = "Annuler";
+            }
+            showToast("error", error && error.error ? error.error : "Impossible d’annuler cet import.");
+        }
+    }
+
+    document.getElementById("cancel-import-btn").addEventListener("click", async function (event) {
+        if (!currentJobIds.length) return;
+        event.currentTarget.disabled = true;
+        event.currentTarget.textContent = "Annulation demandée…";
+        await Promise.all(currentJobIds.map(function (jobId) { return cancelJob(jobId); }));
+    });
+
     importBtn.addEventListener("click", async function () {
         if (!selectedFiles.length || currentJobIds.length) return;
         importBtn.disabled = true;
         success.style.display = "none";
         progress.style.display = "block";
+        var cancelButton = document.getElementById("cancel-import-btn");
+        cancelButton.disabled = true;
+        cancelButton.textContent = "Annuler l’import";
         document.getElementById("progress-status").textContent = tr("import.uploading", "Envoi des fichiers…");
 
         var formData = new FormData();
@@ -451,6 +531,7 @@
         try {
             var response = await api.upload("/api/import/upload", formData);
             if (!response || !response.jobId) throw new Error("L’API n’a pas renvoyé l’identifiant de l’import");
+            cancelButton.disabled = false;
             startPolling(Array.isArray(response.jobIds) && response.jobIds.length ? response.jobIds : [response.jobId]);
         } catch (error) {
             resetProgress();
@@ -463,24 +544,40 @@
         window.location.href = "/search.html";
     });
 
-    function loadJobs() {
-        api.get("/api/import/jobs").then(function (jobs) {
+    function loadJobs(page) {
+        if (page) jobsPage = page;
+        var query = new URLSearchParams({ page: String(jobsPage), limit: "20" });
+        var searchValue = document.getElementById("jobs-search").value.trim();
+        var statusValue = document.getElementById("jobs-status").value;
+        if (searchValue) query.set("search", searchValue);
+        if (statusValue && statusValue !== "all") query.set("status", statusValue);
+        api.get("/api/import/jobs?" + query.toString()).then(function (response) {
             var body = document.getElementById("jobs-body");
+            var jobs = Array.isArray(response) ? response : (Array.isArray(response && response.data) ? response.data : []);
+            var pagination = response && response.pagination ? response.pagination : { page: 1, totalPages: 1, total: jobs.length };
+            jobsPage = Number(pagination.page) || 1;
+            jobsTotalPages = Math.max(1, Number(pagination.totalPages) || 1);
+            document.getElementById("jobs-page-label").textContent = "Page " + jobsPage + " / " + jobsTotalPages + " — " + (Number(pagination.total) || 0) + " import(s)";
+            document.getElementById("jobs-prev").disabled = jobsPage <= 1;
+            document.getElementById("jobs-next").disabled = jobsPage >= jobsTotalPages;
             if (!Array.isArray(jobs) || !jobs.length) {
-                body.innerHTML = '<tr><td colspan="5" class="no-data">' + escapeHtml(tr("import.no_jobs", "Aucun import")) + '</td></tr>';
+                body.innerHTML = '<tr><td colspan="6" class="no-data">' + escapeHtml(tr("import.no_jobs", "Aucun import")) + '</td></tr>';
                 return;
             }
             body.innerHTML = jobs.map(function (job) {
                 var statusClass = job.status === "completed" ? "badge-status-resolved" :
                     job.status === "completed_with_errors" ? "badge-warning" :
+                    job.status === "cancelled" ? "badge-warning" :
                     job.status === "failed" ? "badge-status-open" :
                     job.status === "processing" || job.status === "extracting" || job.status === "parsing" || job.status === "inserting" ? "badge-status-new" : "";
                 var statusLabel = job.status === "completed_with_errors"
                     ? tr("import.status.completed_with_errors", "Terminé avec des erreurs")
+                    : job.status === "cancelled" ? "Annulé (partiel)"
                     : job.status;
                 var processed = Number(job.processed_lines || job.processedLines || 0);
                 var total = Number(job.total_lines || job.totalLines || 0);
                 var isActive = !isTerminalStatus(job.status);
+                var jobId = String(job.id || job.jobId || "");
                 var lineProgress = total > 0
                     ? processed.toLocaleString() + " / " + total.toLocaleString()
                     : processed > 0
@@ -491,12 +588,58 @@
                     "</span></td><td>" + escapeHtml(lineProgress) + "</td><td>" +
                     (Number(job.error_count) || 0) + "</td><td>" +
                     escapeHtml(window.fmtDT ? window.fmtDT(job.created_at || job.createdAt) : (job.created_at || job.createdAt || "—")) +
+                    '</td><td><button type="button" class="btn btn-secondary" data-job-action="details" data-job-id="' + escapeHtml(jobId) + '">Détails</button> ' +
+                    (isActive ? '<button type="button" class="btn btn-secondary" data-job-action="cancel" data-job-id="' + escapeHtml(jobId) + '">Annuler</button>' : "") +
                     "</td></tr>";
             }).join("");
         }).catch(function (error) {
             console.error("[IMPORT] Impossible de charger l’historique", error);
         });
     }
+
+    document.getElementById("jobs-body").addEventListener("click", function (event) {
+        var button = event.target.closest("button[data-job-action]");
+        if (!button) return;
+        var jobId = button.getAttribute("data-job-id");
+        if (button.getAttribute("data-job-action") === "cancel") {
+            cancelJob(jobId, button);
+            return;
+        }
+        api.get("/api/import/jobs/" + encodeURIComponent(jobId) + "/summary").then(function (summary) {
+            var rejected = Array.isArray(summary.rejectedLines) ? summary.rejectedLines : [];
+            var lines = rejected.length
+                ? "<h4>Lignes JSONL rejetées</h4><ul>" + rejected.map(function (item) {
+                    return "<li>" + escapeHtml((item.filename || "fichier") + ":" + item.lineNumber + " — " + (item.reason || "ligne invalide")) + "</li>";
+                }).join("") + "</ul>"
+                : "";
+            document.getElementById("job-detail-title").textContent = summary.filename || "Détail de l’import";
+            document.getElementById("job-detail-content").innerHTML =
+                "<p>Statut : " + escapeHtml(summary.status || "—") + "</p>" +
+                "<p>Total : " + escapeHtml(summary.total) + " · Traitées : " + escapeHtml(summary.processed) +
+                " · Insérées : " + escapeHtml(summary.inserted) + " · Doublons : " + escapeHtml(summary.skipped) +
+                " · Erreurs : " + escapeHtml(summary.errors) + "</p>" +
+                "<p>Source : " + escapeHtml(summary.source || "—") + " · Service : " + escapeHtml(summary.service || "—") +
+                " · Sans utilisateur : " + escapeHtml(summary.missing_user) + " · Sans module : " + escapeHtml(summary.missing_module) + "</p>" +
+                (summary.partial ? "<p>Résultat partiel : les lignes déjà insérées ont été conservées.</p>" : "") +
+                (summary.error_message ? "<p>Message : " + escapeHtml(summary.error_message) + "</p>" : "") +
+                (Number(summary.rejectedLineDetailsTruncated) > 0 ? "<p>Détails tronqués : " + escapeHtml(summary.rejectedLineDetailsTruncated) + " ligne(s)</p>" : "") + lines;
+            document.getElementById("job-detail").style.display = "block";
+        }).catch(function (error) {
+            showToast("error", error && error.error ? error.error : "Impossible de charger le résumé.");
+        });
+    });
+
+    document.getElementById("jobs-filter-btn").addEventListener("click", function () { loadJobs(1); });
+    document.getElementById("jobs-status").addEventListener("change", function () { loadJobs(1); });
+    document.getElementById("jobs-search").addEventListener("input", function () {
+        if (jobsSearchTimer) clearTimeout(jobsSearchTimer);
+        jobsSearchTimer = setTimeout(function () { loadJobs(1); }, 300);
+    });
+    document.getElementById("jobs-prev").addEventListener("click", function () { if (jobsPage > 1) loadJobs(jobsPage - 1); });
+    document.getElementById("jobs-next").addEventListener("click", function () { if (jobsPage < jobsTotalPages) loadJobs(jobsPage + 1); });
+    document.getElementById("job-detail-close").addEventListener("click", function () {
+        document.getElementById("job-detail").style.display = "none";
+    });
 
     renderSelectedFiles();
     loadJobs();
