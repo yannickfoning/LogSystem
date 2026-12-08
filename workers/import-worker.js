@@ -2,6 +2,12 @@ import logger from '../config/logger.js';
 import pool from '../config/database.js';
 import { extractLogFiles, extractRarToDirectory, extractZipToDirectory, isArchive, mapArchiveError } from '../lib/processing/archiveHandler.js';
 import { parseLogContent, detectFormat } from '../lib/processing/universalParser.js';
+import {
+  countPhysicalLines,
+  LARGE_IMPORT_BATCH_SIZE,
+  resolveImportBatchSize,
+  shouldCountPhysicalLines,
+} from '../lib/processing/importBatchSizing.js';
 import { normalizeMessage } from '../lib/processing/normalize.js';
 import { classifyLog } from '../lib/processing/classify.js';
 import { generateFingerprint } from '../lib/processing/fingerprint.js';
@@ -284,6 +290,24 @@ class ImportWorker {
           ? 'jsonl'
           : detectFormat(sample);
         const isLargeContent = contentSize > LARGE_FILE_THRESHOLD;
+        let physicalLineCount = null;
+        if (shouldCountPhysicalLines(INSERT_BATCH_SIZE, contentSize, LARGE_FILE_THRESHOLD)) {
+          physicalLineCount = await countPhysicalLines(file);
+        }
+        const batchSelection = resolveImportBatchSize(INSERT_BATCH_SIZE, physicalLineCount, contentSize);
+        const fileBatchSize = batchSelection.batchSize;
+        if (isLargeContent && INSERT_BATCH_SIZE > LARGE_IMPORT_BATCH_SIZE) {
+          logger.info({
+            event: 'import_batch_size_selected',
+            jobId,
+            file: file.filename,
+            fileBytes: contentSize,
+            physicalLineCount,
+            configuredBatchSize: INSERT_BATCH_SIZE,
+            effectiveBatchSize: fileBatchSize,
+            reason: batchSelection.reason,
+          });
+        }
         logger.info({ event: 'format_detected', jobId, format: detectedFormat, file: file.filename });
         const fallbackSource = source || path.basename(file.filename || filename);
 
@@ -295,7 +319,7 @@ class ImportWorker {
               source: fallbackSource || null,
               service: service || (detectedFormat === 'java' ? 'java' : null),
               locale: locale || 'fr',
-              batchSize: INSERT_BATCH_SIZE,
+              batchSize: fileBatchSize,
               onParseError: detectedFormat === 'jsonl'
                 ? issue => recordJsonlParseError(file.filename, issue)
                 : undefined,
@@ -318,7 +342,7 @@ class ImportWorker {
                   streamingStarted = true;
                 }
                 streamingStats = await this.processLogsBatch(
-                  withMetadata, jobId, userId, source, service, streamingStats
+                  withMetadata, jobId, userId, source, service, streamingStats, fileBatchSize
                 );
               },
             });
@@ -360,7 +384,7 @@ class ImportWorker {
               streamingStarted = true;
             }
             streamingStats = await this.processLogsBatch(
-              logsWithMetadata, jobId, userId, source, service, streamingStats
+              logsWithMetadata, jobId, userId, source, service, streamingStats, fileBatchSize
             );
           }
         } catch (e) {
@@ -570,8 +594,7 @@ class ImportWorker {
   }
 
   // Process logs in batch
-  async processLogsBatch(logs, jobId, userId, source, service, initialStats = {}) {
-    const batchSize = INSERT_BATCH_SIZE;
+  async processLogsBatch(logs, jobId, userId, source, service, initialStats = {}, batchSize = INSERT_BATCH_SIZE) {
     let processedLines = Number(initialStats.processedLines) || 0;
     let successfulLines = Number(initialStats.successfulLines) || 0;
     let skippedLines = Number(initialStats.skippedLines) || 0;
