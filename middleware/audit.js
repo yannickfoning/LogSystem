@@ -1,6 +1,13 @@
 import pool from '../config/database.js';
 import logger from '../config/logger.js';
 
+function parseSafeInteger(value) {
+  const raw = String(value ?? '');
+  if (!/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 /**
  * Audit trail — records all significant platform events.
  * 
@@ -69,6 +76,10 @@ export async function getAuditLogs(req, limit = 100, offset = 0) {
   if (!user) throw new Error('Authentication required');
   if (user.role !== 'admin') throw new Error('Admin access required');
 
+  const requestedLimit = parseSafeInteger(limit);
+  const safeLimit = requestedLimit === null ? 100 : Math.min(500, Math.max(1, requestedLimit));
+  const safeOffset = parseSafeInteger(offset) ?? 0;
+
   await recordAudit({
     userId: user.id,
     userEmail: user.email,
@@ -82,8 +93,7 @@ export async function getAuditLogs(req, limit = 100, offset = 0) {
        FROM audit_log al
        LEFT JOIN users u ON u.id = al.user_id
       ORDER BY al.created_at DESC
-      LIMIT ? OFFSET ?`,
-    [Math.min(parseInt(limit) || 100, 500), parseInt(offset) || 0]
+      LIMIT ${safeLimit} OFFSET ${safeOffset}`
   );
 
   return rows;

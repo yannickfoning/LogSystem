@@ -17,6 +17,13 @@ const router = Router();
 router.use(requireAuth);
 router.use(ingestLimiter);
 
+function parseSafeInteger(value) {
+  const raw = String(value ?? '');
+  if (!/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 /**
  * POST /api/logs/ingest
  * 
@@ -333,7 +340,8 @@ router.get('/imported-today', async (req, res) => {
   try {
     const scope = userScope(req);
     const today = new Date().toISOString().slice(0, 10);
-    const limit = Math.min(parseInt(req.query.limit || 100), 500);
+    const requestedLimit = parseSafeInteger(req.query.limit);
+    const limit = requestedLimit === null ? 100 : Math.min(500, Math.max(1, requestedLimit));
     
     const [rows] = await pool.execute(
       `SELECT 
@@ -349,8 +357,8 @@ router.get('/imported-today', async (req, res) => {
        FROM logs
        WHERE imported_at >= ? AND imported_at < ?${scope.sql}
        ORDER BY imported_at DESC
-       LIMIT ?`,
-      [today + ' 00:00:00', today + ' 23:59:59', ...scope.params, limit]
+       LIMIT ${limit}`,
+      [today + ' 00:00:00', today + ' 23:59:59', ...scope.params]
     );
     
     res.json({ imported_logs: rows });
@@ -427,7 +435,8 @@ router.get('/import-jobs/:jobId/live', async (req, res) => {
 router.get('/recent-imports', async (req, res) => {
   try {
     const scope = userScope(req);
-    const limit = Math.min(parseInt(req.query.limit || 20), 100);
+    const requestedLimit = parseSafeInteger(req.query.limit);
+    const limit = requestedLimit === null ? 20 : Math.min(100, Math.max(1, requestedLimit));
 
     const [imports] = await pool.execute(
       `SELECT 
@@ -436,8 +445,8 @@ router.get('/recent-imports', async (req, res) => {
        FROM import_jobs
        WHERE user_id = ?${scope.sql}
        ORDER BY created_at DESC
-       LIMIT ?`,
-      [req.session.user.id, ...scope.params, limit]
+       LIMIT ${limit}`,
+      [req.session.user.id, ...scope.params]
     );
 
     res.json({ imports });

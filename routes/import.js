@@ -820,10 +820,17 @@ router.post(
 router.get("/jobs", async (req, res) => {
   try {
     const scope = userScope(req);
-    const requestedPage = Number.parseInt(req.query.page, 10);
-    const requestedLimit = Number.parseInt(req.query.limit, 10);
-    const page = Number.isFinite(requestedPage) && requestedPage > 0 ? requestedPage : 1;
-    const limit = Number.isFinite(requestedLimit) ? Math.min(100, Math.max(1, requestedLimit)) : 20;
+    const parseSafeInteger = value => {
+      const raw = String(value ?? '');
+      if (!/^\d+$/.test(raw)) return null;
+      const parsed = Number(raw);
+      return Number.isSafeInteger(parsed) ? parsed : null;
+    };
+    const requestedPage = parseSafeInteger(req.query.page);
+    const requestedLimit = parseSafeInteger(req.query.limit);
+    const limit = requestedLimit === null ? 20 : Math.min(100, Math.max(1, requestedLimit));
+    const maxPage = Math.floor(Number.MAX_SAFE_INTEGER / limit) + 1;
+    const page = requestedPage !== null && requestedPage > 0 && requestedPage <= maxPage ? requestedPage : 1;
     const offset = (page - 1) * limit;
     const filters = [];
     const filterParams = [];
@@ -848,8 +855,8 @@ router.get("/jobs", async (req, res) => {
     const [[countRows], [rows]] = await Promise.all([
       pool.execute(`SELECT COUNT(*) AS total FROM import_jobs${where}`, queryParams),
       pool.execute(
-        `SELECT * FROM import_jobs${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-        [...queryParams, limit, offset],
+        `SELECT * FROM import_jobs${where} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+        queryParams,
       ),
     ]);
 

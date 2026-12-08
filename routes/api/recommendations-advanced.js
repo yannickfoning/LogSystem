@@ -5,6 +5,13 @@ import logger from '../../config/logger.js';
 
 const router = Router();
 
+function parseSafeInteger(value) {
+  const raw = String(value ?? '');
+  if (!/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 /**
  * GET /api/recommendations/advanced/by-frequency
  * Retourne les recommandations groupées par fréquence d'erreurs pour l'utilisateur connecté
@@ -13,6 +20,8 @@ router.get('/by-frequency', requireAuth, async (req, res) => {
   try {
     const userId = req.session?.user?.id;
     const { limit = 15, min_occurrences = 5 } = req.query;
+    const requestedLimit = parseSafeInteger(limit);
+    const safeLimit = requestedLimit === null ? 15 : Math.min(100, Math.max(1, requestedLimit));
 
     const [frequentErrors] = await pool.execute(
       `SELECT 
@@ -24,15 +33,19 @@ router.get('/by-frequency', requireAuth, async (req, res) => {
         er.recommendation_category,
         er.severity_level,
         rf.last_triggered,
-        COUNT(DISTINCT l.id) as sample_count
+        COALESCE(log_counts.sample_count, 0) as sample_count
        FROM recommendation_frequency rf
        LEFT JOIN error_recommendations er ON rf.recommendation_id = er.id
-       LEFT JOIN logs l ON l.error_type = rf.error_type AND l.user_id = ?
+       LEFT JOIN (
+         SELECT error_type, user_id, COUNT(*) AS sample_count
+         FROM logs
+         WHERE user_id = ? AND error_type IS NOT NULL
+         GROUP BY error_type, user_id
+       ) AS log_counts ON log_counts.error_type = rf.error_type AND log_counts.user_id = rf.user_id
        WHERE rf.user_id = ? AND rf.occurrence_count >= ?
-       GROUP BY rf.error_type, rf.log_level
        ORDER BY rf.occurrence_count DESC, er.priority DESC
-       LIMIT ?`,
-      [userId, userId, parseInt(min_occurrences), parseInt(limit)]
+       LIMIT ${safeLimit}`,
+      [userId, userId, parseInt(min_occurrences)]
     );
 
     res.json({
