@@ -17,6 +17,12 @@ const LARGE_FILE_THRESHOLD = 10 * 1024 * 1024;
 // Insert batch size: each batch = 1 transaction = ~4 DB round-trips.
 // TiDB serverless latency (~200ms Render->Tokyo) makes small batches the bottleneck.
 const INSERT_BATCH_SIZE = Math.max(500, Number.parseInt(process.env.IMPORT_INSERT_BATCH_SIZE || '3000', 10) || 3000);
+logger.info({
+  event: 'diagnostic_batch_size_env',
+  raw: JSON.stringify(process.env.IMPORT_INSERT_BATCH_SIZE),
+  parsed: Number(process.env.IMPORT_INSERT_BATCH_SIZE),
+  resolved: INSERT_BATCH_SIZE,
+}, '[DIAGNOSTIC]');
 // Update import_jobs progress only every N batches to save 1 round-trip per batch.
 const STATUS_UPDATE_EVERY_N_BATCHES = Math.max(1, Number.parseInt(process.env.IMPORT_STATUS_EVERY_N_BATCHES || '5', 10) || 5);
 const MAX_NESTED_ARCHIVE_DEPTH = Math.max(0, Number.parseInt(process.env.MAX_ARCHIVE_DEPTH || '3', 10) || 3);
