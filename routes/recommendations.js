@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import pool from '../config/database.js';
-import { requireAuth, userScope } from '../middleware/auth.js';
+import { requireAuth, requireAdmin, userScope } from '../middleware/auth.js';
 import logger from '../config/logger.js';
 import { suggestFix, getErrorInfo } from '../services/errorAnalyzer.js';
 
@@ -266,8 +266,10 @@ router.get('/', requireAuth, async (req, res) => {
   }
 });
 
-// GET /recommendations/:id - Get single recommendation
-router.get('/:id', requireAuth, async (req, res) => {
+// GET /recommendations/:id - Get a recommendation for the admin management UI.
+// Recommendations are shared by the matching endpoints, but full record details
+// are part of the admin-managed catalogue and are not exposed by ID to standard users.
+router.get('/:id', requireAdmin, async (req, res) => {
   try {
     const id = parseInt(req.params.id);
     if (isNaN(id)) return res.status(400).json({ error: 'ID invalide' });
