@@ -49,6 +49,7 @@
       'import.completed_with_warnings': 'Import terminé : certains fichiers sont à vérifier',
       'import.completed_with_warnings_title': 'Import terminé : certains fichiers demandent votre attention',
       'import.status.completed_with_errors': 'Terminé avec des erreurs',
+      'import.details_loading': 'Chargement du détail…',
       'import.interrupted_title': 'Import interrompu',
       'import.failed': 'Échec de l’importation',
       'import.summary.message': '{files} fichier(s) traité(s), {inserted} entrée(s) ajoutée(s), {skipped} doublon(s) ignoré(s), {errors} erreur(s).{warnings}',
@@ -362,6 +363,7 @@
       'import.completed_with_warnings': 'Import finished: some files need review',
       'import.completed_with_warnings_title': 'Import finished with warnings',
       'import.status.completed_with_errors': 'Completed with errors',
+      'import.details_loading': 'Loading import details…',
       'import.interrupted_title': 'Import interrupted',
       'import.failed': 'Import failed',
       'import.summary.message': '{files} file(s) processed, {inserted} row(s) added, {skipped} duplicate(s) skipped, {errors} error(s).{warnings}',
@@ -632,8 +634,11 @@
 
   var lang = localStorage.getItem('ls_lang') || 'fr';
 
-  function t(key, vars) {
-    var val = (dict[lang] && dict[lang][key]) || key;
+  function t(key, vars, fallback) {
+    var val = (dict[lang] && dict[lang][key]) ||
+      (dict.fr && dict.fr[key]) ||
+      fallback ||
+      key;
     if (vars) {
       for (var k in vars) {
         val = val.replace('{' + k + '}', vars[k]);

@@ -215,7 +215,7 @@
     var success = document.getElementById("import-success");
 
     function tr(key, fallback, vars) {
-        if (window.i18n) return window.i18n.t(key, vars);
+        if (window.i18n) return window.i18n.t(key, vars, fallback);
         return Object.keys(vars || {}).reduce(function (text, name) {
             return text.replace("{" + name + "}", vars[name]);
         }, fallback);
