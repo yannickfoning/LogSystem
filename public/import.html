@@ -141,7 +141,7 @@
                 <div class="card-header" data-i18n="import.recent">
                     Imports récents
                 </div>
-                <div class="import-history-filters" style="display:flex; flex-wrap:wrap; gap:10px; margin: 12px 0;">
+                <div class="import-history-filters">
                     <input type="search" id="jobs-search" placeholder="Filtrer par nom de fichier" aria-label="Filtrer par nom de fichier" />
                     <select id="jobs-status" aria-label="Filtrer par statut">
                         <option value="all">Tous les statuts</option>
@@ -174,11 +174,11 @@
                     <span id="jobs-page-label">Page 1 / 1</span>
                     <button type="button" id="jobs-next" class="btn btn-secondary">Suivant</button>
                 </div>
-                <div id="job-detail" class="card" style="display:none; margin-top:16px;">
+                <div id="job-detail" class="card import-job-detail" hidden aria-labelledby="job-detail-title">
                     <div class="card-header"><span id="job-detail-title">Détail de l’import</span>
                         <button type="button" id="job-detail-close" class="btn btn-secondary">Fermer</button>
                     </div>
-                    <div id="job-detail-content"></div>
+                    <div id="job-detail-content" class="import-job-detail-content" aria-live="polite"></div>
                 </div>
             </div>
         </main>
@@ -203,6 +203,7 @@
     var jobsPage = 1;
     var jobsTotalPages = 1;
     var jobsSearchTimer = null;
+    var activeDetailButton = null;
     var maxFiles = 10;
     var dropZone = document.getElementById("drop-zone");
     var fileInput = document.getElementById("file-input");
@@ -588,7 +589,7 @@
                     "</span></td><td>" + escapeHtml(lineProgress) + "</td><td>" +
                     (Number(job.error_count) || 0) + "</td><td>" +
                     escapeHtml(window.fmtDT ? window.fmtDT(job.created_at || job.createdAt) : (job.created_at || job.createdAt || "—")) +
-                    '</td><td><button type="button" class="btn btn-secondary" data-job-action="details" data-job-id="' + escapeHtml(jobId) + '">Détails</button> ' +
+                    '</td><td><button type="button" class="btn btn-secondary" data-job-action="details" data-job-id="' + escapeHtml(jobId) + '" aria-expanded="false" aria-controls="job-detail">Détails</button> ' +
                     (isActive ? '<button type="button" class="btn btn-secondary" data-job-action="cancel" data-job-id="' + escapeHtml(jobId) + '">Annuler</button>' : "") +
                     "</td></tr>";
             }).join("");
@@ -597,15 +598,30 @@
         });
     }
 
-    document.getElementById("jobs-body").addEventListener("click", function (event) {
-        var button = event.target.closest("button[data-job-action]");
-        if (!button) return;
-        var jobId = button.getAttribute("data-job-id");
-        if (button.getAttribute("data-job-action") === "cancel") {
-            cancelJob(jobId, button);
+    function openJobDetails(jobId, button) {
+        if (!jobId) {
+            showToast("error", "Identifiant d’import manquant.");
             return;
         }
+
+        var panel = document.getElementById("job-detail");
+        var content = document.getElementById("job-detail-content");
+        var closeButton = document.getElementById("job-detail-close");
+        panel.hidden = false;
+        panel.setAttribute("aria-busy", "true");
+        content.textContent = tr("import.details_loading", "Chargement du détail…");
+        if (activeDetailButton && activeDetailButton !== button) {
+            activeDetailButton.setAttribute("aria-expanded", "false");
+        }
+        activeDetailButton = button;
+        button.setAttribute("aria-expanded", "true");
+        button.disabled = true;
+        button.textContent = "Chargement…";
+
         api.get("/api/import/jobs/" + encodeURIComponent(jobId) + "/summary").then(function (summary) {
+            if (!summary || typeof summary !== "object" || summary.error) {
+                throw new Error(summary && summary.error ? summary.error : "Réponse de résumé invalide.");
+            }
             var rejected = Array.isArray(summary.rejectedLines) ? summary.rejectedLines : [];
             var lines = rejected.length
                 ? "<h4>Lignes JSONL rejetées</h4><ul>" + rejected.map(function (item) {
@@ -613,7 +629,7 @@
                 }).join("") + "</ul>"
                 : "";
             document.getElementById("job-detail-title").textContent = summary.filename || "Détail de l’import";
-            document.getElementById("job-detail-content").innerHTML =
+            content.innerHTML =
                 "<p>Statut : " + escapeHtml(summary.status || "—") + "</p>" +
                 "<p>Total : " + escapeHtml(summary.total) + " · Traitées : " + escapeHtml(summary.processed) +
                 " · Insérées : " + escapeHtml(summary.inserted) + " · Doublons : " + escapeHtml(summary.skipped) +
@@ -623,10 +639,32 @@
                 (summary.partial ? "<p>Résultat partiel : les lignes déjà insérées ont été conservées.</p>" : "") +
                 (summary.error_message ? "<p>Message : " + escapeHtml(summary.error_message) + "</p>" : "") +
                 (Number(summary.rejectedLineDetailsTruncated) > 0 ? "<p>Détails tronqués : " + escapeHtml(summary.rejectedLineDetailsTruncated) + " ligne(s)</p>" : "") + lines;
-            document.getElementById("job-detail").style.display = "block";
         }).catch(function (error) {
-            showToast("error", error && error.error ? error.error : "Impossible de charger le résumé.");
+            content.textContent = error && error.error
+                ? error.error
+                : (error && error.message ? error.message : "Impossible de charger le résumé.");
+            showToast("error", content.textContent);
+        }).finally(function () {
+            panel.removeAttribute("aria-busy");
+            button.disabled = false;
+            button.textContent = "Détails";
+            if (typeof panel.scrollIntoView === "function") {
+                panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            }
+            if (typeof closeButton.focus === "function") closeButton.focus({ preventScroll: true });
         });
+    }
+
+    document.getElementById("jobs-body").addEventListener("click", function (event) {
+        var button = event.target.closest("button[data-job-action]");
+        if (!button) return;
+        var jobId = button.getAttribute("data-job-id");
+        var action = button.getAttribute("data-job-action");
+        if (action === "cancel") {
+            cancelJob(jobId, button);
+            return;
+        }
+        if (action === "details") openJobDetails(jobId, button);
     });
 
     document.getElementById("jobs-filter-btn").addEventListener("click", function () { loadJobs(1); });
@@ -638,7 +676,9 @@
     document.getElementById("jobs-prev").addEventListener("click", function () { if (jobsPage > 1) loadJobs(jobsPage - 1); });
     document.getElementById("jobs-next").addEventListener("click", function () { if (jobsPage < jobsTotalPages) loadJobs(jobsPage + 1); });
     document.getElementById("job-detail-close").addEventListener("click", function () {
-        document.getElementById("job-detail").style.display = "none";
+        document.getElementById("job-detail").hidden = true;
+        if (activeDetailButton) activeDetailButton.setAttribute("aria-expanded", "false");
+        activeDetailButton = null;
     });
 
     renderSelectedFiles();

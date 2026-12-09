@@ -1,4 +1,99 @@
 /* ── Import page ─────────────────────────────────────────────────────── */
+.import-history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 16px;
+}
+
+.import-history-filters input,
+.import-history-filters select {
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface2);
+  color: var(--text);
+  font: inherit;
+  color-scheme: dark;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.import-history-filters input {
+  flex: 1 1 260px;
+  min-width: min(100%, 220px);
+}
+
+.import-history-filters input::placeholder {
+  color: var(--text2);
+}
+
+.import-history-filters select {
+  flex: 0 1 240px;
+  min-width: 190px;
+  cursor: pointer;
+}
+
+.import-history-filters option {
+  background: var(--surface2);
+  color: var(--text);
+}
+
+.import-history-filters input:focus-visible,
+.import-history-filters select:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(79, 142, 247, 0.2);
+}
+
+.import-history-filters .btn {
+  min-height: 42px;
+}
+
+.import-job-detail[hidden] {
+  display: none;
+}
+
+.import-job-detail {
+  margin-top: 16px;
+  border-color: rgba(79, 142, 247, 0.3);
+  scroll-margin-top: 24px;
+}
+
+.import-job-detail[aria-busy="true"] .import-job-detail-content {
+  color: var(--text2);
+}
+
+.import-job-detail-content {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.import-job-detail-content p {
+  margin: 10px 0;
+}
+
+.import-job-detail-content h4 {
+  margin: 16px 0 8px;
+  color: var(--primary2);
+}
+
+.import-job-detail-content ul {
+  margin: 0;
+  padding-left: 22px;
+  color: var(--text2);
+}
+
+@media (max-width: 600px) {
+  .import-history-filters input,
+  .import-history-filters select,
+  .import-history-filters .btn {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+}
+
 .import-summary {
   background: var(--surface2);
   border: 1px solid var(--border);
