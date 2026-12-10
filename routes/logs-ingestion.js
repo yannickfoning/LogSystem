@@ -31,17 +31,18 @@ function parseSafeInteger(value) {
  * Les applications peuvent envoyer leurs logs via HTTP POST au lieu de file watching
  */
 async function handleIngestBatch(req, res) {
-  const conn = await pool.getConnection();
+  let conn;
   try {
+    conn = await pool.getConnection();
     const userId = req.session?.user?.id;
     const { logs = [], batch_id = null } = req.body;
 
     if (!Array.isArray(logs) || logs.length === 0) {
-      return res.status(400).json({ error: 'Logs array is required and must not be empty' });
+      return res.status(400).json({ error: 'Logs array is required and must not be empty', code: 'LOGS_BATCH_REQUIRED' });
     }
 
     if (logs.length > 1000) {
-      return res.status(413).json({ error: 'Too many logs in batch (max 1000)' });
+      return res.status(413).json({ error: 'Too many logs in batch (max 1000)', code: 'LOGS_BATCH_TOO_LARGE' });
     }
 
     await conn.beginTransaction();
@@ -139,7 +140,8 @@ async function handleIngestBatch(req, res) {
         ingestResults.failed++;
         ingestResults.errors.push({
           message: logEntry.message?.substring(0, 100) || 'unknown',
-          error: err.message
+          error: err.message,
+          code: 'LOGS_UNEXPECTED_ERROR'
         });
         logger.error({ event: 'log_ingest_failed', error: err.message, logEntry }, '[INGEST]');
       }
@@ -159,11 +161,17 @@ async function handleIngestBatch(req, res) {
     });
 
   } catch (e) {
-    await conn.rollback();
+    if (conn) {
+      try {
+        await conn.rollback();
+      } catch (rollbackError) {
+        logger.error({ event: 'ingest_batch_rollback_failed', error: rollbackError.message }, '[INGEST]');
+      }
+    }
     logger.error({ event: 'ingest_batch_failed', error: e.message }, '[INGEST]');
-    res.status(500).json({ error: 'Batch ingestion failed', details: e.message });
+    res.status(500).json({ error: 'Batch ingestion failed', details: e.message, code: 'LOGS_BATCH_INGESTION_FAILED' });
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -216,7 +224,7 @@ router.get('/ingest/stats', async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'ingest_stats_failed', error: e.message }, '[INGEST]');
-    res.status(500).json({ error: 'Failed to fetch ingestion stats' });
+    res.status(500).json({ error: 'Failed to fetch ingestion stats', code: 'LOGS_INGESTION_STATS_FAILED' });
   }
 });
 
@@ -265,7 +273,7 @@ router.get('/watch/stats', async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'watchlog_stats_error', error: e.message }, '[WATCHLOG]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'LOGS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -298,7 +306,7 @@ router.get('/trending-by-hour', async (req, res) => {
     res.json({ trends });
   } catch (e) {
     logger.error({ event: 'trending_error', error: e.message }, '[LOGS]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'LOGS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -328,7 +336,7 @@ router.get('/level-distribution', async (req, res) => {
     res.json({ distribution });
   } catch (e) {
     logger.error({ event: 'distribution_error', error: e.message }, '[LOGS]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'LOGS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -364,7 +372,7 @@ router.get('/imported-today', async (req, res) => {
     res.json({ imported_logs: rows });
   } catch (e) {
     logger.error({ event: 'imported_today_error', error: e.message }, '[IMPORT]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'LOGS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -387,7 +395,7 @@ router.get('/import-jobs/:jobId/live', async (req, res) => {
     );
 
     if (job.length === 0) {
-      return res.status(404).json({ error: 'Job non trouvé' });
+      return res.status(404).json({ error: 'Job non trouvé', code: 'LOGS_JOB_NOT_FOUND' });
     }
 
     const jobData = job[0];
@@ -424,7 +432,7 @@ router.get('/import-jobs/:jobId/live', async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'import_job_live_error', error: e.message }, '[IMPORT]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'LOGS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -452,7 +460,7 @@ router.get('/recent-imports', async (req, res) => {
     res.json({ imports });
   } catch (e) {
     logger.error({ event: 'recent_imports_error', error: e.message }, '[IMPORT]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'LOGS_UNEXPECTED_ERROR' });
   }
 });
 

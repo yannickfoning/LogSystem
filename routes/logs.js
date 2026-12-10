@@ -128,7 +128,7 @@ router.get('/export/csv', async (req, res) => {
       params
     );
     if (rows.length >= 10000) {
-      return res.status(422).json({ error: 'Trop de résultats (10K max). Affinez votre recherche.' });
+      return res.status(422).json({ error: 'Trop de résultats (10K max). Affinez votre recherche.', code: 'LOGS_CSV_RESULT_LIMIT_EXCEEDED' });
     }
     const escape = v => `"${String(v ?? '').replace(/"/g, '""').replace(/[\n\r]/g, ' ')}"`;
     const header = ['ID', 'Date', 'Heure', 'Niveau', 'Source', 'Service', 'Utilisateur', 'Message', 'Importé le', 'Fichier', 'Source log'].map(escape).join(',');
@@ -142,7 +142,7 @@ router.get('/export/csv', async (req, res) => {
     res.send('\uFEFF' + header + '\n' + body);
   } catch (e) {
     logger.error({ event: 'export_csv_failed', error: e.message }, '[EXPORT CSV]');
-    res.status(500).json({ error: 'Erreur export CSV' });
+    res.status(500).json({ error: 'Erreur export CSV', code: 'LOGS_CSV_EXPORT_FAILED' });
   }
 });
 
@@ -158,7 +158,7 @@ router.get('/export/pdf', async (req, res) => {
       params
     );
     if (countRows[0].cnt > MAX_PDF_ROWS) {
-      return res.status(422).json({ error: 'Trop de résultats pour PDF. Max 10K. Affinez votre recherche.' });
+      return res.status(422).json({ error: 'Trop de résultats pour PDF. Max 10K. Affinez votre recherche.', code: 'LOGS_PDF_RESULT_LIMIT_EXCEEDED' });
     }
     const [rows] = await executeSearchAware(
       `SELECT id, timestamp, imported_at, log_level, source, source_server, service, event_type, error_type, fingerprint, target_user, file_created_at, message FROM logs WHERE 1=1 ${filters} ORDER BY timestamp DESC LIMIT ${MAX_PDF_ROWS}`,
@@ -182,7 +182,7 @@ router.get('/export/pdf', async (req, res) => {
     res.send(pdfBuffer);
   } catch (e) {
     logger.error({ event: 'export_pdf_failed', error: e.message }, '[EXPORT PDF]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur export PDF' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur export PDF', code: 'LOGS_PDF_EXPORT_FAILED' });
   }
 });
 
@@ -235,7 +235,7 @@ router.get('/counts', async (req, res) => {
     res.json({ event_types: eventTypes, error_types: errorTypes, fingerprints, source_servers: sourceServers });
   } catch (e) {
     logger.error({ event: 'log_counts_failed', error: e.message }, '[LOG COUNTS]');
-    res.status(500).json({ error: 'Erreur calcul des décomptes' });
+    res.status(500).json({ error: 'Erreur calcul des décomptes', code: 'LOGS_COUNTS_FAILED' });
   }
 });
 
@@ -291,7 +291,7 @@ router.get('/', async (req, res) => {
     res.json({ data, pagination: { cursor: nextCursor, has_more: hasMore, limit: limitVal } });
   } catch (e) {
     logger.error({ event: 'logs_get_failed', error: e.message }, '[LOGS GET]');
-    res.status(500).json({ error: 'Erreur récupération logs' });
+    res.status(500).json({ error: 'Erreur récupération logs', code: 'LOGS_LIST_FAILED' });
   }
 });
 
@@ -314,7 +314,7 @@ router.get('/analysis/:fingerprint', async (req, res) => {
     );
 
     if (groups.length === 0) {
-      return res.status(404).json({ error: 'Groupe d\'erreur non trouvé' });
+      return res.status(404).json({ error: 'Groupe d\'erreur non trouvé', code: 'LOGS_ERROR_GROUP_NOT_FOUND' });
     }
 
     const group = groups[0];
@@ -373,7 +373,7 @@ router.get('/analysis/:fingerprint', async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'analysis_failed', error: e.message }, '[ANALYSIS]');
-    res.status(500).json({ error: 'Erreur lors de l\'analyse' });
+    res.status(500).json({ error: 'Erreur lors de l\'analyse', code: 'LOGS_ANALYSIS_FAILED' });
   }
 });
 
@@ -382,7 +382,7 @@ router.get('/watch/stream', async (req, res) => {
   try {
     const user = req.session?.user;
     if (!user) {
-      return res.status(401).json({ error: 'Authentification requise' });
+      return res.status(401).json({ error: 'Authentification requise', code: 'AUTH_UNAUTHENTICATED' });
     }
 
     res.setHeader('Content-Type', 'text/event-stream');
@@ -440,7 +440,7 @@ router.get('/watch/stream', async (req, res) => {
   } catch (error) {
     logger.error({ event: 'watch_stream_error', error: error.message }, '[WATCH STREAM]');
     if (!res.headersSent) {
-      res.status(500).json({ error: error.message });
+      res.status(500).json({ error: error.message, code: 'LOGS_UNEXPECTED_ERROR' });
     }
   }
 });
@@ -450,14 +450,14 @@ router.get('/watch/anomalies', async (req, res) => {
   try {
     const user = req.session?.user;
     if (!user) {
-      return res.status(401).json({ error: 'Authentification requise' });
+      return res.status(401).json({ error: 'Authentification requise', code: 'AUTH_UNAUTHENTICATED' });
     }
     const windowMinutes = parseInt(req.query.window) || 10;
     const anomaly = await detectAnomalies(user.id, windowMinutes);
     res.json(anomaly);
   } catch (error) {
     logger.error({ event: 'watch_anomalies_failed', error: error.message }, '[WATCH ANOMALIES]');
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: error.message, code: 'LOGS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -488,7 +488,7 @@ router.get('/directory', async (req, res) => {
     res.json({ data: rows });
   } catch (e) {
     logger.error({ event: 'log_directory_failed', error: e.message }, '[LOG DIRECTORY]');
-    res.status(500).json({ error: 'Erreur repertoire des logs' });
+    res.status(500).json({ error: 'Erreur repertoire des logs', code: 'LOGS_DIRECTORY_FAILED' });
   }
 });
 
@@ -498,10 +498,10 @@ router.get('/:id', async (req, res) => {
     const scope = userScope(req);
     const cols = 'id, timestamp, created_time, imported_at, timezone, log_level, source, source_server, source_system, log_source, service, message, normalized_message, event_type, fingerprint, user_id, client_ip, module, error_type, stack_trace, target_user, raw_log, parser_format, timestamp_inferred, classification_confidence, created_at, file_created_at, (SELECT COALESCE(NULLIF(display_name, \'\'), email) FROM users AS import_user WHERE import_user.id = logs.imported_by_user_id) AS importer_name, (SELECT filename FROM import_jobs AS source_job WHERE source_job.id = logs.import_job_id) AS import_filename';
     const [rows] = await pool.execute(`SELECT ${cols} FROM logs WHERE id = ?` + scope.sql, [req.params.id, ...scope.params]);
-    if (!rows.length) return res.status(404).json({ error: 'Log non trouvé' });
+    if (!rows.length) return res.status(404).json({ error: 'Log non trouvé', code: 'LOGS_LOG_NOT_FOUND' });
     res.json(rows[0]);
   } catch (e) {
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'LOGS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -524,7 +524,7 @@ router.delete('/alerts/:id', async (req, res) => {
     );
     
     if (alerts.length === 0) {
-      return res.status(404).json({ error: 'Alerte non trouvée ou non autorisée' });
+      return res.status(404).json({ error: 'Alerte non trouvée ou non autorisée', code: 'LOGS_ALERT_NOT_FOUND_OR_FORBIDDEN' });
     }
     
     // Soft delete - mark as resolved
@@ -536,7 +536,7 @@ router.delete('/alerts/:id', async (req, res) => {
     res.json({ success: true, id: alertId });
   } catch (e) {
     logger.error({ event: 'alert_delete_failed', error: e.message }, '[ALERT DELETE]');
-    res.status(500).json({ error: 'Erreur lors de la suppression de l\'alerte' });
+    res.status(500).json({ error: 'Erreur lors de la suppression de l\'alerte', code: 'LOGS_ALERT_DELETE_FAILED' });
   }
 });
 
@@ -601,26 +601,26 @@ async function generateSuggestion(errorType, message, stackTrace) {
 router.delete('/:id', async (req, res) => {
   try {
     const logId = parseInt(req.params.id);
-    if (isNaN(logId)) return res.status(400).json({ error: 'ID invalide' });
+    if (isNaN(logId)) return res.status(400).json({ error: 'ID invalide', code: 'LOGS_ID_INVALID' });
 
     const user = req.session?.user;
-    if (!user) return res.status(401).json({ error: 'Authentification requise' });
+    if (!user) return res.status(401).json({ error: 'Authentification requise', code: 'AUTH_UNAUTHENTICATED' });
 
     if (user.role === 'admin') {
       const [result] = await pool.execute('DELETE FROM logs WHERE id = ?', [logId]);
-      if (!result.affectedRows) return res.status(404).json({ error: 'Log non trouvé' });
+      if (!result.affectedRows) return res.status(404).json({ error: 'Log non trouvé', code: 'LOGS_LOG_NOT_FOUND' });
       await recordAudit({ userId: user.id, userEmail: user.email, action: 'delete_log', resourceType: 'log', resourceId: String(logId), details: `Admin deleted log ${logId}`, ipAddress: req.ip });
       return res.json({ success: true });
     }
 
     const scope = userScope(req);
     const [result] = await pool.execute('DELETE FROM logs WHERE id = ?' + scope.sql, [logId, ...scope.params]);
-    if (!result.affectedRows) return res.status(404).json({ error: 'Log non trouvé ou accès refusé' });
+    if (!result.affectedRows) return res.status(404).json({ error: 'Log non trouvé ou accès refusé', code: 'LOGS_LOG_NOT_FOUND_OR_FORBIDDEN' });
 
     await recordAudit({ userId: user.id, userEmail: user.email, action: 'delete_log', resourceType: 'log', resourceId: String(logId), details: `User deleted own log ${logId}`, ipAddress: req.ip });
     res.json({ success: true });
   } catch (e) {
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'LOGS_UNEXPECTED_ERROR' });
   }
 });
 
