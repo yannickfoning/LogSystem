@@ -756,7 +756,7 @@ router.post(
     try {
       const files = req.files;
       if (!files || files.length === 0)
-        return res.status(400).json({ error: "Aucun fichier fourni" });
+        return res.status(400).json({ error: "Aucun fichier fourni", code: "IMPORT_FILE_REQUIRED" });
 
       const userId = req.session.user.id;
       const source = req.body.source || null;
@@ -811,7 +811,7 @@ router.post(
           logger.warn({ event: 'temp_file_cleanup_error', path: file.path, error: cleanupError.message }, '[IMPORT]');
         }
       }
-      if (!res.headersSent) res.status(500).json({ error: "Erreur lors de l'import" });
+      if (!res.headersSent) res.status(500).json({ error: "Erreur lors de l'import", code: "IMPORT_UNEXPECTED_ERROR" });
     }
   }
 );
@@ -879,7 +879,7 @@ router.get("/jobs", async (req, res) => {
       filters: { status: status === 'active' || (status && allowedStatuses.has(status)) ? status : 'all', search },
     });
   } catch (_e) {
-    if (!res.headersSent) res.status(500).json({ error: "Erreur serveur" });
+    if (!res.headersSent) res.status(500).json({ error: "Erreur serveur", code: "IMPORT_UNEXPECTED_ERROR" });
   }
 });
 
@@ -892,7 +892,7 @@ router.get("/jobs/:id", async (req, res) => {
       [req.params.id, ...scope.params],
     );
     if (rows.length === 0)
-      return res.status(404).json({ error: "Job non trouvé" });
+      return res.status(404).json({ error: "Job non trouvé", code: "IMPORT_JOB_NOT_FOUND" });
     
     const job = rows[0];
     const progress = job.total_lines > 0 
@@ -917,7 +917,7 @@ router.get("/jobs/:id", async (req, res) => {
         : null
     });
   } catch (_e) {
-    if (!res.headersSent) res.status(500).json({ error: "Erreur serveur" });
+    if (!res.headersSent) res.status(500).json({ error: "Erreur serveur", code: "IMPORT_UNEXPECTED_ERROR" });
   }
 });
 
@@ -932,7 +932,7 @@ router.get("/jobs/:id/status", async (req, res) => {
     );
     
     if (rows.length === 0)
-      return res.status(404).json({ error: "Job non trouvé" });
+      return res.status(404).json({ error: "Job non trouvé", code: "IMPORT_JOB_NOT_FOUND" });
 
     const job = rows[0];
     const progress = job.total_lines > 0 
@@ -974,7 +974,7 @@ router.get("/jobs/:id/status", async (req, res) => {
       workerStatus: workerStatus.status
     });
   } catch (_e) {
-    if (!res.headersSent) res.status(500).json({ error: "Erreur serveur" });
+    if (!res.headersSent) res.status(500).json({ error: "Erreur serveur", code: "IMPORT_UNEXPECTED_ERROR" });
   }
 });
 
@@ -986,7 +986,7 @@ router.post("/jobs/:id/cancel", async (req, res) => {
       "SELECT id, status, cancel_requested_at FROM import_jobs WHERE id = ?" + scope.sql,
       [req.params.id, ...scope.params],
     );
-    if (!rows.length) return res.status(404).json({ error: "Job non trouvé" });
+    if (!rows.length) return res.status(404).json({ error: "Job non trouvé", code: "IMPORT_JOB_NOT_FOUND" });
 
     const terminalStatuses = new Set(['completed', 'completed_with_errors', 'failed', 'cancelled']);
     if (terminalStatuses.has(rows[0].status)) {
@@ -1022,7 +1022,7 @@ router.post("/jobs/:id/cancel", async (req, res) => {
     });
   } catch (error) {
     logger.error({ event: 'import_cancel_request_failed', jobId: req.params.id, error: error.message }, '[IMPORT]');
-    if (!res.headersSent) res.status(500).json({ error: "Erreur lors de l’annulation de l’import" });
+    if (!res.headersSent) res.status(500).json({ error: "Erreur lors de l’annulation de l’import", code: "IMPORT_CANCEL_FAILED" });
   }
 });
 
@@ -1038,7 +1038,7 @@ router.get("/jobs/:id/summary", async (req, res) => {
     );
 
     if (jobRows.length === 0) {
-      return res.status(404).json({ error: "Job non trouvé" });
+      return res.status(404).json({ error: "Job non trouvé", code: "IMPORT_JOB_NOT_FOUND" });
     }
 
     const job = jobRows[0];
@@ -1100,7 +1100,7 @@ router.get("/jobs/:id/summary", async (req, res) => {
     res.json(summary);
   } catch (e) {
     logger.error({ event: "summary_error", error: e.message }, "[IMPORT]");
-    if (!res.headersSent) res.status(500).json({ error: "Erreur lors du calcul du résumé" });
+    if (!res.headersSent) res.status(500).json({ error: "Erreur lors du calcul du résumé", code: "IMPORT_SUMMARY_FAILED" });
   }
 });
 
@@ -1123,7 +1123,7 @@ router.get('/imported-today', async (req, res) => {
     res.json({ imported_logs: rows });
   } catch (e) {
     logger.error({ event: 'imported_today_error', error: e.message }, '[IMPORT]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'IMPORT_UNEXPECTED_ERROR' });
   }
 });
 
@@ -1134,20 +1134,26 @@ export default router;
 export function multerErrorHandler(err, req, res, next) {
   const isImportUpload = req.originalUrl?.split('?')[0] === '/api/import/upload';
   if (isImportUpload && err instanceof multer.MulterError) {
-    const messages = {
-      LIMIT_FILE_COUNT: 'Trop de fichiers',
-      LIMIT_UNEXPECTED_FILE: 'Champ de fichier inattendu',
-      LIMIT_FILE_SIZE: "Fichier trop volumineux : la limite de taille configurée a été dépassée.",
+    const errors = {
+      LIMIT_FILE_COUNT: { message: 'Trop de fichiers', code: 'IMPORT_FILE_COUNT_EXCEEDED' },
+      LIMIT_UNEXPECTED_FILE: { message: 'Champ de fichier inattendu', code: 'IMPORT_UNEXPECTED_FILE_FIELD' },
+      LIMIT_FILE_SIZE: {
+        message: "Fichier trop volumineux : la limite de taille configurée a été dépassée.",
+        code: 'IMPORT_FILE_TOO_LARGE',
+      },
     };
-    const message = messages[err.code] || 'Erreur de téléversement';
+    const { message, code } = errors[err.code] || {
+      message: 'Erreur de téléversement',
+      code: 'IMPORT_UPLOAD_FAILED',
+    };
     logger.warn({ event: 'multer_error', code: err.code, field: err.field }, `[IMPORT] ${message}`);
     if (!res.headersSent) {
-      return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: message });
+      return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: message, code });
     }
   }
   if (isImportUpload && err?.status === 400) {
     logger.warn({ event: 'upload_validation_error', error: err.message }, '[IMPORT]');
-    if (!res.headersSent) return res.status(400).json({ error: err.message });
+    if (!res.headersSent) return res.status(400).json({ error: err.message, code: 'IMPORT_UPLOAD_FAILED' });
   }
   next(err);
 }
