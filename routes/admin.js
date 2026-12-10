@@ -50,7 +50,8 @@ router.get("/system/status", async (req, res) => {
       systemStatus.database = { 
         connected: false, 
         status: 'error',
-        error: dbError.message 
+        error: dbError.message,
+        code: 'ADMIN_UNEXPECTED_ERROR'
       };
     }
 
@@ -84,7 +85,8 @@ router.get("/system/status", async (req, res) => {
         connected: false, 
         mode: 'degraded',
         status: 'error',
-        error: redisError.message 
+        error: redisError.message,
+        code: 'ADMIN_UNEXPECTED_ERROR'
       };
       systemStatus.cache = { 
         enabled: false, 
@@ -105,7 +107,8 @@ router.get("/system/status", async (req, res) => {
       systemStatus.watcher = { 
         running: false, 
         status: 'error',
-        error: watcherError.message 
+        error: watcherError.message,
+        code: 'ADMIN_UNEXPECTED_ERROR'
       };
     }
 
@@ -125,7 +128,8 @@ router.get("/system/status", async (req, res) => {
       error: "Erreur lors de la récupération du statut système",
       database: { connected: false, status: 'error' },
       redis: { connected: false, status: 'error' },
-      overall: { status: 'error', timestamp: new Date().toISOString() }
+      overall: { status: 'error', timestamp: new Date().toISOString() },
+      code: 'ADMIN_SYSTEM_STATUS_FAILED'
     });
   }
 });
@@ -139,7 +143,7 @@ router.get("/users", async (req, res) => {
     );
     res.json(rows);
   } catch (e) {
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -152,7 +156,7 @@ router.post("/users", validateBody(createUserSchema), async (req, res) => {
       [email],
     );
     if (existing.length > 0)
-      return res.status(409).json({ error: "Email déjà utilisé" });
+      return res.status(409).json({ error: "Email déjà utilisé", code: 'ADMIN_EMAIL_ALREADY_EXISTS' });
 
     const rounds = parseInt(process.env.BCRYPT_ROUNDS || "12", 10);
     const hash = await bcrypt.hash(password, rounds);
@@ -173,7 +177,7 @@ router.post("/users", validateBody(createUserSchema), async (req, res) => {
 
     res.json({ success: true, id: result.insertId });
   } catch (e) {
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -185,13 +189,13 @@ router.put("/users/:id", validateBody(updateUserSchema), async (req, res) => {
     if (role && req.session.user.id === userId) {
       return res
         .status(403)
-        .json({ error: "Vous ne pouvez pas modifier votre propre rôle" });
+        .json({ error: "Vous ne pouvez pas modifier votre propre rôle", code: 'ADMIN_SELF_ROLE_CHANGE_DENIED' });
     }
 
     if (is_active === false && req.session.user.id === userId) {
       return res
         .status(403)
-        .json({ error: "Vous ne pouvez pas vous désactiver" });
+        .json({ error: "Vous ne pouvez pas vous désactiver", code: 'ADMIN_SELF_DEACTIVATION_DENIED' });
     }
 
     const fields = [];
@@ -215,7 +219,7 @@ router.put("/users/:id", validateBody(updateUserSchema), async (req, res) => {
     }
 
     if (fields.length === 0)
-      return res.status(400).json({ error: "Aucun champ à modifier" });
+      return res.status(400).json({ error: "Aucun champ à modifier", code: 'ADMIN_NO_FIELDS_TO_UPDATE' });
 
     params.push(userId);
     await pool.execute(
@@ -235,7 +239,7 @@ router.put("/users/:id", validateBody(updateUserSchema), async (req, res) => {
 
     res.json({ success: true });
   } catch (e) {
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -245,7 +249,7 @@ router.delete("/users/:id", async (req, res) => {
     if (req.session.user.id === userId) {
       return res
         .status(403)
-        .json({ error: "Vous ne pouvez pas supprimer votre propre compte" });
+        .json({ error: "Vous ne pouvez pas supprimer votre propre compte", code: 'ADMIN_SELF_DELETE_DENIED' });
     }
 
     // Vérifier si c'est le dernier admin actif
@@ -256,6 +260,7 @@ router.delete("/users/:id", async (req, res) => {
     if (adminCheck[0].cnt === 0) {
       return res.status(400).json({
         error: "Impossible de supprimer le dernier administrateur actif",
+        code: 'ADMIN_LAST_ACTIVE_ADMIN_REQUIRED',
       });
     }
 
@@ -263,7 +268,7 @@ router.delete("/users/:id", async (req, res) => {
       userId,
     ]);
     if (result.affectedRows === 0)
-      return res.status(404).json({ error: "Utilisateur non trouvé" });
+      return res.status(404).json({ error: "Utilisateur non trouvé", code: 'ADMIN_USER_NOT_FOUND' });
 
     await recordAudit({
       userId: req.session.user.id,
@@ -277,7 +282,7 @@ router.delete("/users/:id", async (req, res) => {
 
     res.json({ success: true });
   } catch (e) {
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -307,7 +312,7 @@ router.post(
 
       res.json({ success: true });
     } catch (e) {
-      res.status(500).json({ error: "Erreur serveur" });
+      res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
     }
   },
 );
@@ -330,7 +335,7 @@ router.get("/alert-rules", async (req, res) => {
       );
       return res.json(rows);
     }
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -374,7 +379,7 @@ router.post("/alert-rules", validateBody(alertRuleSchema), async (req, res) => {
 
     res.status(201).json({ success: true, id: result.insertId });
   } catch (e) {
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -432,7 +437,7 @@ router.put("/alert-rules/:id", async (req, res) => {
     }
 
     if (fields.length === 0)
-      return res.status(400).json({ error: "Aucun champ à modifier" });
+      return res.status(400).json({ error: "Aucun champ à modifier", code: 'ADMIN_NO_FIELDS_TO_UPDATE' });
 
     params.push(req.params.id, req.session.user.id);
     const [result] = await pool.execute(
@@ -440,11 +445,11 @@ router.put("/alert-rules/:id", async (req, res) => {
       params,
     );
     if (result.affectedRows === 0)
-      return res.status(404).json({ error: "Règle non trouvée" });
+      return res.status(404).json({ error: "Règle non trouvée", code: 'ADMIN_RULE_NOT_FOUND' });
 
     res.status(200).json({ success: true });
   } catch (e) {
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -455,7 +460,7 @@ router.delete("/alert-rules/:id", async (req, res) => {
       [req.params.id, req.session.user.id],
     );
     if (owned.length === 0)
-      return res.status(404).json({ error: "Règle non trouvée" });
+      return res.status(404).json({ error: "Règle non trouvée", code: 'ADMIN_RULE_NOT_FOUND' });
     await pool.execute("DELETE FROM alerts WHERE rule_id = ? AND user_id = ?", [
       req.params.id,
       req.session.user.id,
@@ -465,7 +470,7 @@ router.delete("/alert-rules/:id", async (req, res) => {
       [req.params.id, req.session.user.id],
     );
     if (result.affectedRows === 0)
-      return res.status(404).json({ error: "Règle non trouvée" });
+      return res.status(404).json({ error: "Règle non trouvée", code: 'ADMIN_RULE_NOT_FOUND' });
 
     await recordAudit({
       userId: req.session.user.id,
@@ -478,7 +483,7 @@ router.delete("/alert-rules/:id", async (req, res) => {
 
     res.status(204).end();
   } catch (e) {
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -492,12 +497,12 @@ router.patch("/alerts/:id", async (req, res) => {
     if (!["dismissed", "read", "new"].includes(status)) {
       return res
         .status(400)
-        .json({ error: "Status invalide. Accepté: new, read, dismissed" });
+        .json({ error: "Status invalide. Accepté: new, read, dismissed", code: 'ADMIN_ALERT_STATUS_INVALID' });
     }
 
     const alertId = parseInt(req.params.id, 10);
     if (isNaN(alertId)) {
-      return res.status(400).json({ error: "Alert ID invalide" });
+      return res.status(400).json({ error: "Alert ID invalide", code: 'ADMIN_ALERT_ID_INVALID' });
     }
 
     // Check alert belongs to user or admin can modify
@@ -506,7 +511,7 @@ router.patch("/alerts/:id", async (req, res) => {
     ]);
 
     if (alerts.length === 0) {
-      return res.status(404).json({ error: "Alert non trouvée" });
+      return res.status(404).json({ error: "Alert non trouvée", code: 'ADMIN_ALERT_NOT_FOUND' });
     }
 
     const alert = alerts[0];
@@ -546,7 +551,7 @@ router.patch("/alerts/:id", async (req, res) => {
       { event: "alert_status_error", error: e.message },
       "[ALERT STATUS]",
     );
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -624,7 +629,7 @@ router.get("/audit", async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'audit_error', error: e.message }, '[ADMIN]');
-    res.status(500).json({ error: "Erreur serveur", details: e.message });
+    res.status(500).json({ error: "Erreur serveur", details: e.message, code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -636,7 +641,7 @@ router.get("/retention/stats", async (req, res) => {
     res.json(stats);
   } catch (e) {
     logger.error({ event: 'admin_retention_stats_error', error: e.message }, '[ADMIN]');
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -665,14 +670,14 @@ router.get("/platforms/check-health", async (req, res) => {
         
         return { name: platform.name, status, url: platform.url };
       } catch (e) {
-        return { name: platform.name, status: 'error', error: e.message };
+        return { name: platform.name, status: 'error', error: e.message, code: 'ADMIN_UNEXPECTED_ERROR' };
       }
     }));
 
     res.json({ platforms: health });
   } catch (e) {
     logger.error({ event: 'platform_health_check_error', error: e.message }, '[ADMIN]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -709,7 +714,7 @@ router.get("/watchlog/active-sources", async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'active_sources_error', error: e.message }, '[ADMIN]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -723,7 +728,7 @@ router.post("/share/email", async (req, res) => {
     res.json(result);
   } catch (e) {
     logger.error({ event: 'email_share_error', error: e.message }, '[ADMIN]');
-    res.status(500).json({ error: e.message || 'Erreur serveur' });
+    res.status(500).json({ error: e.message || 'Erreur serveur', code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -737,7 +742,7 @@ router.post("/share/whatsapp", async (req, res) => {
     res.json(result);
   } catch (e) {
     logger.error({ event: 'whatsapp_share_error', error: e.message }, '[ADMIN]');
-    res.status(500).json({ error: e.message || 'Erreur serveur' });
+    res.status(500).json({ error: e.message || 'Erreur serveur', code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -755,7 +760,7 @@ router.post("/retention/run", async (req, res) => {
     res.json(result);
   } catch (e) {
     logger.error({ event: 'admin_retention_run_error', error: e.message }, '[ADMIN]');
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -804,7 +809,7 @@ router.post("/purge/preview", validateBody(purgeSchema), async (req, res) => {
     res.json({ matching: Number(rows[0]?.matching) || 0, scope: "all_users" });
   } catch (e) {
     logger.error({ event: 'admin_log_purge_preview_error', error: e.message }, '[ADMIN]');
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -892,7 +897,7 @@ router.post("/purge", validateBody(purgeSchema), async (req, res) => {
       try { await conn.rollback(); } catch (_) { /* preserve the original purge error */ }
     }
     logger.error({ event: 'admin_log_purge_error', error: e.message, code: e.code }, '[ADMIN]');
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   } finally {
     if (conn) conn.release();
   }
@@ -986,7 +991,7 @@ router.get("/system-stats", async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'system_stats_error', error: e.message }, '[ADMIN]');
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -1023,7 +1028,7 @@ router.post("/alert-rules/seed-defaults", async (req, res) => {
     res.json({ success: true, seeded, message: `${seeded} règles par défaut créées` });
   } catch (e) {
     logger.error({ event: "seed_defaults_error", error: e.message });
-    res.status(500).json({ error: "Erreur serveur" });
+    res.status(500).json({ error: "Erreur serveur", code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -1067,7 +1072,7 @@ router.get('/db-stats', async (req, res) => {
     });
   } catch (error) {
     logger.error({ event: 'db_stats_error', error: error.message });
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
@@ -1114,7 +1119,7 @@ router.post('/fix-missing-column', async (req, res) => {
     });
   } catch (error) {
     logger.error({ event: 'fix_missing_column_error', error: error.message }, '[ADMIN] Error fixing missing column');
-    res.status(500).json({ error: 'Erreur serveur', details: error.message });
+    res.status(500).json({ error: 'Erreur serveur', details: error.message, code: 'ADMIN_UNEXPECTED_ERROR' });
   }
 });
 
