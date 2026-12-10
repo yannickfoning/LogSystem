@@ -51,7 +51,7 @@ router.post('/login', validateBody(loginSchema), async (req, res) => {
     if (users.length === 0 || !valid) {
       // Constant-time response to prevent timing attacks
       await new Promise(resolve => setTimeout(resolve, 100)); // Small delay to normalize timing
-      return res.status(401).json({ error: 'Identifiants invalides' });
+      return res.status(401).json({ error: 'Identifiants invalides', code: 'AUTH_INVALID_CREDENTIALS' });
     }
 
     // [FIX-SEC-05] Premier utilisateur promu admin — atomisé avec transaction + FOR UPDATE
@@ -84,7 +84,7 @@ router.post('/login', validateBody(loginSchema), async (req, res) => {
 
     req.session.regenerate((err) => {
       if (err) {
-        return res.status(500).json({ error: 'Erreur de session' });
+        return res.status(500).json({ error: 'Erreur de session', code: 'AUTH_SESSION_ERROR' });
       }
       req.session.user = {
         id: user.id,
@@ -97,7 +97,7 @@ router.post('/login', validateBody(loginSchema), async (req, res) => {
       setCsrfCookie(res, req, req.sessionID);
 
       req.session.save((err) => {
-        if (err) return res.status(500).json({ error: 'Erreur de session' });
+        if (err) return res.status(500).json({ error: 'Erreur de session', code: 'AUTH_SESSION_ERROR' });
         res.json({
           id: user.id,
           email: user.email,
@@ -108,7 +108,7 @@ router.post('/login', validateBody(loginSchema), async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'login_error', error: e.message }, '[AUTH]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'AUTH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -142,22 +142,22 @@ router.post('/logout', async (req, res) => {
   req.session.destroy((err) => {
     if (err) {
       logger.error({ event: 'logout_session_destroy_error', error: err.message }, '[AUTH]');
-      return res.status(500).json({ error: 'Erreur lors de la déconnexion' });
+      return res.status(500).json({ error: 'Erreur lors de la déconnexion', code: 'AUTH_LOGOUT_FAILED' });
     }
-    finish().catch(() => res.status(500).json({ error: 'Erreur lors de la déconnexion' }));
+    finish().catch(() => res.status(500).json({ error: 'Erreur lors de la déconnexion', code: 'AUTH_LOGOUT_FAILED' }));
   });
 });
 
 router.get('/me', (req, res) => {
   if (!req.session?.user) {
-    return res.status(401).json({ error: 'Non authentifié' });
+    return res.status(401).json({ error: 'Non authentifié', code: 'AUTH_UNAUTHENTICATED' });
   }
   res.json(req.session.user);
 });
 
 router.put('/profile', validateBody(profileSchema), async (req, res) => {
   try {
-    if (!req.session?.user) return res.status(401).json({ error: 'Non authentifié' });
+    if (!req.session?.user) return res.status(401).json({ error: 'Non authentifié', code: 'AUTH_UNAUTHENTICATED' });
     const { display_name } = req.body;
     await pool.execute(
       'UPDATE users SET display_name = ? WHERE id = ?',
@@ -167,20 +167,20 @@ router.put('/profile', validateBody(profileSchema), async (req, res) => {
     res.json({ success: true, display_name: display_name || null });
   } catch (e) {
     logger.error({ event: 'profile_update_error', error: e.message }, '[AUTH]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'AUTH_UNEXPECTED_ERROR' });
   }
 });
 
 router.put('/password', validateBody(passwordSchema), async (req, res) => {
   try {
-    if (!req.session?.user) return res.status(401).json({ error: 'Non authentifié' });
+    if (!req.session?.user) return res.status(401).json({ error: 'Non authentifié', code: 'AUTH_UNAUTHENTICATED' });
     const { current_password, new_password } = req.body;
 
     const [users] = await pool.execute('SELECT password_hash FROM users WHERE id = ?', [req.session.user.id]);
-    if (users.length === 0) return res.status(404).json({ error: 'Utilisateur non trouvé' });
+    if (users.length === 0) return res.status(404).json({ error: 'Utilisateur non trouvé', code: 'AUTH_USER_NOT_FOUND' });
 
     const valid = await bcrypt.compare(current_password, users[0].password_hash);
-    if (!valid) return res.status(401).json({ error: 'Mot de passe actuel incorrect' });
+    if (!valid) return res.status(401).json({ error: 'Mot de passe actuel incorrect', code: 'AUTH_CURRENT_PASSWORD_INVALID' });
 
     const rounds = parseInt(process.env.BCRYPT_ROUNDS || '12', 10);
     const hash = await bcrypt.hash(new_password, rounds);
@@ -206,7 +206,7 @@ router.put('/password', validateBody(passwordSchema), async (req, res) => {
       resourceType: 'user',
       ipAddress: req.ip
     });
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'AUTH_UNEXPECTED_ERROR' });
   }
 });
 export default router;

@@ -43,21 +43,21 @@ async function checkSessionVersion(req, strict = false) {
 
 export async function requireAuth(req, res, next) {
   if (!req.session || !req.session.user) {
-    return res.status(401).json({ error: "Authentification requise" });
+    return res.status(401).json({ error: "Authentification requise", code: "AUTH_UNAUTHENTICATED" });
   }
   const valid = await checkSessionVersion(req);
   if (!valid) {
     req.session.destroy(() => {});
     return res
       .status(401)
-      .json({ error: "Session révoquée. Veuillez vous reconnecter." });
+      .json({ error: "Session révoquée. Veuillez vous reconnecter.", code: "AUTH_SESSION_REVOKED" });
   }
   next();
 }
 
 export async function requireAdmin(req, res, next) {
   if (!req.session || !req.session.user) {
-    return res.status(401).json({ error: "Authentification requise" });
+    return res.status(401).json({ error: "Authentification requise", code: "AUTH_UNAUTHENTICATED" });
   }
   // Use strict mode for admin routes - fail-closed on DB errors
   const valid = await checkSessionVersion(req, true);
@@ -65,10 +65,10 @@ export async function requireAdmin(req, res, next) {
     req.session.destroy(() => {});
     return res
       .status(401)
-      .json({ error: "Session révoquée ou base de données indisponible. Veuillez vous reconnecter." });
+      .json({ error: "Session révoquée ou base de données indisponible. Veuillez vous reconnecter.", code: "AUTH_SESSION_CHECK_UNAVAILABLE" });
   }
   if (req.session.user.role !== "admin") {
-    return res.status(403).json({ error: "Accès refusé. Rôle admin requis." });
+    return res.status(403).json({ error: "Accès refusé. Rôle admin requis.", code: "AUTH_ADMIN_ROLE_REQUIRED" });
   }
   next();
 }
@@ -104,7 +104,7 @@ export async function requireAdminPage(req, res, next) {
 // Strict authentication for sensitive operations (password changes, data deletion, etc.)
 export async function requireAuthStrict(req, res, next) {
   if (!req.session || !req.session.user) {
-    return res.status(401).json({ error: "Authentification requise" });
+    return res.status(401).json({ error: "Authentification requise", code: "AUTH_UNAUTHENTICATED" });
   }
   // Use strict mode - fail-closed on DB errors
   const valid = await checkSessionVersion(req, true);
@@ -112,7 +112,7 @@ export async function requireAuthStrict(req, res, next) {
     req.session.destroy(() => {});
     return res
       .status(401)
-      .json({ error: "Session révoquée ou base de données indisponible. Veuillez vous reconnecter." });
+      .json({ error: "Session révoquée ou base de données indisponible. Veuillez vous reconnecter.", code: "AUTH_SESSION_CHECK_UNAVAILABLE" });
   }
   next();
 }
