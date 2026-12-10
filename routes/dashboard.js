@@ -45,7 +45,7 @@ router.get('/active-sources', async (req, res) => {
   try {
     const userId = Number.parseInt(req.session?.user?.id, 10);
     if (!Number.isInteger(userId)) {
-      return res.status(401).json({ error: 'Authentification requise' });
+      return res.status(401).json({ error: 'Authentification requise', code: 'AUTH_UNAUTHENTICATED' });
     }
 
     const [sources] = await pool.execute(
@@ -74,7 +74,7 @@ router.get('/active-sources', async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'dashboard_active_sources_error', error: e.message }, '[DASHBOARD]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -92,7 +92,7 @@ router.put('/alerts/read-all', async (req, res) => {
     res.json({ success: true });
   } catch (e) {
     logger.error({ event: 'alert_read_all_failed', error: e.message }, '[DASHBOARD]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -108,13 +108,13 @@ router.put('/alerts/:id/read', async (req, res) => {
     }
     const [result] = await pool.execute(sql, params);
     if (result.affectedRows === 0) {
-      return res.status(404).json({ error: 'Alerte introuvable' });
+      return res.status(404).json({ error: 'Alerte introuvable', code: 'DASH_ALERT_NOT_FOUND' });
     }
     await invalidateDashboard(req.session.user.id);
     res.json({ success: true });
   } catch (e) {
     logger.error({ event: 'alert_read_failed', error: e.message }, '[DASHBOARD]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -133,7 +133,7 @@ router.post('/alerts/read-all', async (req, res) => {
     res.json({ success: true });
   } catch (e) {
     logger.error({ event: 'alert_read_all_alias_failed', error: e.message }, '[DASHBOARD]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -298,10 +298,10 @@ router.get('/trends', async (req, res) => {
       days = parseInt(req.query.days) || 7;
 
       if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
-        return res.status(400).json({ error: 'Dates invalides' });
+        return res.status(400).json({ error: 'Dates invalides', code: 'DASH_DATE_RANGE_INVALID' });
       }
       if (startDate > endDate) {
-        return res.status(400).json({ error: 'La date de début doit être antérieure à la date de fin' });
+        return res.status(400).json({ error: 'La date de début doit être antérieure à la date de fin', code: 'DASH_DATE_RANGE_INVALID' });
       }
     }
     // Priorité 2: nombre de jours (fenêtre glissante UTC)
@@ -635,7 +635,7 @@ router.get('/recent-logs', async (req, res) => {
     res.json({ recentLogs: normalized, logs: normalized });
   } catch (e) {
     logger.error({ event: 'recent_logs_error', error: e.message }, '[DASHBOARD]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', details: e.message });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', details: e.message, code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -688,7 +688,7 @@ router.get('/alerts', async (req, res) => {
     res.json(normalized);
   } catch (e) {
     logger.error({ event: 'alerts_error', error: e.message, sql: e.sql }, '[DASHBOARD ALERTS]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', details: e.message });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', details: e.message, code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -711,7 +711,7 @@ router.get('/alerts/critical-only', async (req, res) => {
     res.json({ alerts });
   } catch (e) {
     logger.error({ event: 'critical_alerts_error', error: e.message }, '[DASHBOARD]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -741,7 +741,7 @@ router.get('/alerts/grouped', async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'grouped_alerts_error', error: e.message }, '[DASHBOARD]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -765,7 +765,7 @@ router.get('/alerts/system-only', async (req, res) => {
     res.json({ alerts });
   } catch (e) {
     logger.error({ event: 'system_alerts_error', error: e.message }, '[DASHBOARD]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -781,7 +781,7 @@ router.post('/alerts/:id/retry', async (req, res) => {
     );
 
     if (!alert.length) {
-      return res.status(404).json({ error: 'Alerte non trouvée' });
+      return res.status(404).json({ error: 'Alerte non trouvée', code: 'DASH_ALERT_NOT_FOUND' });
     }
 
     // Marquer comme NEW et relancer
@@ -796,7 +796,7 @@ router.post('/alerts/:id/retry', async (req, res) => {
     res.json({ success: true, message: 'Alerte renvoyée' });
   } catch (e) {
     logger.error({ event: 'alert_retry_error', error: e.message }, '[DASHBOARD]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -822,7 +822,7 @@ router.get('/per-level', async (req, res) => {
     res.json(result);
   } catch (e) {
     logger.error({ event: 'dashboard_level_distribution_error', error: e.message }, '[DASHBOARD]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -841,7 +841,7 @@ router.get('/hourly', async (req, res) => {
     res.json(rows);
   } catch (e) {
     logger.error({ event: 'dashboard_hourly_activity_error', error: e.message }, '[DASHBOARD]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -927,7 +927,7 @@ router.get('/today', async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'dashboard_today_error', error: e.message }, '[DASHBOARD]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -977,16 +977,16 @@ router.get('/alerts/:id', async (req, res) => {
   try {
     const scope = alertScope(req);
     const alertId = parseInt(req.params.id, 10);
-    if (isNaN(alertId)) return res.status(400).json({ error: 'ID invalide' });
+    if (isNaN(alertId)) return res.status(400).json({ error: 'ID invalide', code: 'DASH_ALERT_ID_INVALID' });
     const [rows] = await pool.execute(
       'SELECT * FROM alerts WHERE id = ?' + scope.sql,
       [alertId, ...scope.params]
     );
-    if (!rows.length) return res.status(404).json({ error: 'Alerte introuvable' });
+    if (!rows.length) return res.status(404).json({ error: 'Alerte introuvable', code: 'DASH_ALERT_NOT_FOUND' });
     res.json(rows[0]);
   } catch (e) {
     logger.error({ event: 'dashboard_alert_detail_error', error: e.message }, '[DASHBOARD]');
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur' });
+    if (!res.headersSent) res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 

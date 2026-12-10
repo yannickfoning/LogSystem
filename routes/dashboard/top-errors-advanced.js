@@ -172,7 +172,7 @@ router.get('/top-errors-grouped', requireAuth, async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'top_errors_grouped_error', error: e.message });
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
@@ -191,7 +191,7 @@ router.get('/error-group/:id/details', requireAuth, async (req, res) => {
     );
 
     if (!groupData.length) {
-      return res.status(404).json({ error: 'Groupe non trouvé' });
+      return res.status(404).json({ error: 'Groupe non trouvé', code: 'DASH_ERROR_GROUP_NOT_FOUND' });
     }
 
     const group = groupData[0];
@@ -224,7 +224,7 @@ router.get('/error-group/:id/details', requireAuth, async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'error_group_details_error', error: e.message });
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'DASH_UNEXPECTED_ERROR' });
   }
 });
 
