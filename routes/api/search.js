@@ -301,7 +301,7 @@ router.get('/repeated-patterns', async (req, res) => {
     res.json({ patterns, minimum_occurrences: minOccurrences });
   } catch (error) {
     logger.error({ event: 'repeated_patterns_error', error: error.message }, '[API]');
-    res.status(500).json({ error: 'Impossible de charger les motifs récurrents' });
+    res.status(500).json({ error: 'Impossible de charger les motifs récurrents', code: 'SEARCH_PATTERNS_LOAD_FAILED' });
   }
 });
 
@@ -355,11 +355,11 @@ router.get('/', async (req, res) => {
       : 0;
 
     if (query && query.length > 500) {
-      return res.status(400).json({ error: 'Longueur mot-clé: 1-500 caractères' });
+      return res.status(400).json({ error: 'Longueur mot-clé: 1-500 caractères', code: 'SEARCH_KEYWORD_LENGTH_INVALID' });
     }
 
     if (from_timestamp && to_timestamp && new Date(from_timestamp) > new Date(to_timestamp)) {
-      return res.status(400).json({ error: 'Date de fin doit être après date de début' });
+      return res.status(400).json({ error: 'Date de fin doit être après date de début', code: 'SEARCH_DATE_RANGE_INVALID' });
     }
 
     let whereConditions = ['1=1'];
@@ -524,7 +524,7 @@ router.get('/', async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'search_error', error: e.message }, '[API]');
-    res.status(500).json({ error: 'Erreur lors de la recherche' });
+    res.status(500).json({ error: 'Erreur lors de la recherche', code: 'SEARCH_QUERY_FAILED' });
   }
 });
 
@@ -618,7 +618,7 @@ router.get('/error-directory', async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'error_directory_error', error: e.message }, '[API]');
-    res.status(500).json({ error: 'Erreur lors de la récupération du répertoire des erreurs' });
+    res.status(500).json({ error: 'Erreur lors de la récupération du répertoire des erreurs', code: 'SEARCH_ERROR_DIRECTORY_FAILED' });
   }
 });
 
@@ -712,7 +712,7 @@ router.get('/trends', async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'trends_error', error: e.message }, '[API]');
-    res.status(500).json({ error: 'Erreur lors du calcul des tendances' });
+    res.status(500).json({ error: 'Erreur lors du calcul des tendances', code: 'SEARCH_TRENDS_FAILED' });
   }
 });
 
@@ -776,7 +776,7 @@ router.get('/metadata', async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'metadata_error', error: e.message }, '[API]');
-    res.status(500).json({ error: 'Erreur lors de la récupération des métadonnées' });
+    res.status(500).json({ error: 'Erreur lors de la récupération des métadonnées', code: 'SEARCH_METADATA_FAILED' });
   }
 });
 
