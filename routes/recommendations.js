@@ -186,13 +186,13 @@ router.get('/match', requireAuth, async (req, res) => {
     let log;
     if (req.query.log_id) {
       const logId = Number(req.query.log_id);
-      if (!Number.isSafeInteger(logId) || logId <= 0) return res.status(400).json({ error: 'Identifiant de log invalide' });
+      if (!Number.isSafeInteger(logId) || logId <= 0) return res.status(400).json({ error: 'Identifiant de log invalide', code: 'RECS_LOG_ID_INVALID' });
       const [rows] = await pool.execute(
         `SELECT id, error_type, event_type, parser_format, log_level, message, fingerprint
          FROM logs WHERE id = ?${scope.sql} LIMIT 1`,
         [logId, ...scope.params],
       );
-      if (!rows.length) return res.status(404).json({ error: 'Log introuvable' });
+      if (!rows.length) return res.status(404).json({ error: 'Log introuvable', code: 'RECS_LOG_NOT_FOUND' });
       log = rows[0];
     } else {
       log = {
@@ -205,7 +205,7 @@ router.get('/match', requireAuth, async (req, res) => {
     res.json(await buildMatch(log, scope));
   } catch (e) {
     logger.error({ event: 'match_recommendation_error', error: e.message }, '[RECOMMENDATIONS]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'RECS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -224,7 +224,7 @@ router.get('/match/:errorType', requireAuth, async (req, res) => {
     res.json(match);
   } catch (e) {
     logger.error({ event: 'match_recommendation_error', error: e.message }, '[RECOMMENDATIONS]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'RECS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -235,7 +235,7 @@ router.get('/', requireAuth, async (req, res) => {
     const isAdmin = user?.role === 'admin';
     
     if (!isAdmin) {
-      return res.status(403).json({ error: 'Acces refuse' });
+      return res.status(403).json({ error: 'Acces refuse', code: 'RECS_ACCESS_DENIED' });
     }
 
     const [rows] = await pool.execute(
@@ -262,7 +262,7 @@ router.get('/', requireAuth, async (req, res) => {
     res.json({ recommendations, duplicate_count: rows.length - recommendations.length });
   } catch (e) {
     logger.error({ event: 'get_recommendations_error', error: e.message }, '[RECOMMENDATIONS]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'RECS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -272,7 +272,7 @@ router.get('/', requireAuth, async (req, res) => {
 router.get('/:id', requireAdmin, async (req, res) => {
   try {
     const id = parseInt(req.params.id);
-    if (isNaN(id)) return res.status(400).json({ error: 'ID invalide' });
+    if (isNaN(id)) return res.status(400).json({ error: 'ID invalide', code: 'RECS_ID_INVALID' });
 
     const [rows] = await pool.execute(
       `SELECT r.*, u.display_name as created_by_username 
@@ -282,11 +282,11 @@ router.get('/:id', requireAdmin, async (req, res) => {
       [id]
     );
     
-    if (!rows.length) return res.status(404).json({ error: 'Recommendation introuvable' });
+    if (!rows.length) return res.status(404).json({ error: 'Recommendation introuvable', code: 'RECS_NOT_FOUND' });
     res.json(rows[0]);
   } catch (e) {
     logger.error({ event: 'get_recommendation_error', error: e.message }, '[RECOMMENDATIONS]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'RECS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -297,13 +297,13 @@ router.post('/', requireAuth, async (req, res) => {
     const isAdmin = user?.role === 'admin';
     
     if (!isAdmin) {
-      return res.status(403).json({ error: 'Acces refuse' });
+      return res.status(403).json({ error: 'Acces refuse', code: 'RECS_ACCESS_DENIED' });
     }
 
     const { error_type, log_format, event_type, log_level, pattern_keywords, recommendation, priority = 0, has_solution = 0, solution_details } = req.body;
     
     if (!recommendation || !recommendation.trim()) {
-      return res.status(400).json({ error: 'La recommandation est requise' });
+      return res.status(400).json({ error: 'La recommandation est requise', code: 'RECS_TEXT_REQUIRED' });
     }
 
     const normalizedRecommendation = recommendation.trim();
@@ -319,7 +319,7 @@ router.post('/', requireAuth, async (req, res) => {
         has_solution ? 1 : 0, solution_details || null]
     );
     if (duplicates.length) {
-      return res.status(409).json({ error: 'Cette recommandation existe déjà.' });
+      return res.status(409).json({ error: 'Cette recommandation existe déjà.', code: 'RECS_DUPLICATE' });
     }
 
     const [result] = await pool.execute(
@@ -332,7 +332,7 @@ router.post('/', requireAuth, async (req, res) => {
     res.status(201).json({ id: result.insertId, message: 'Recommandation creee' });
   } catch (e) {
     logger.error({ event: 'create_recommendation_error', error: e.message }, '[RECOMMENDATIONS]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'RECS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -343,16 +343,16 @@ router.put('/:id', requireAuth, async (req, res) => {
     const isAdmin = user?.role === 'admin';
     
     if (!isAdmin) {
-      return res.status(403).json({ error: 'Acces refuse' });
+      return res.status(403).json({ error: 'Acces refuse', code: 'RECS_ACCESS_DENIED' });
     }
 
     const id = parseInt(req.params.id);
-    if (isNaN(id)) return res.status(400).json({ error: 'ID invalide' });
+    if (isNaN(id)) return res.status(400).json({ error: 'ID invalide', code: 'RECS_ID_INVALID' });
 
     const { error_type, log_format, event_type, log_level, pattern_keywords, recommendation, priority, is_active, has_solution, solution_details } = req.body;
     
     const [existing] = await pool.execute('SELECT id FROM error_recommendations WHERE id = ?', [id]);
-    if (!existing.length) return res.status(404).json({ error: 'Recommendation introuvable' });
+    if (!existing.length) return res.status(404).json({ error: 'Recommendation introuvable', code: 'RECS_NOT_FOUND' });
 
     await pool.execute(
       `UPDATE error_recommendations 
@@ -367,7 +367,7 @@ router.put('/:id', requireAuth, async (req, res) => {
     res.json({ message: 'Recommandation mise a jour' });
   } catch (e) {
     logger.error({ event: 'update_recommendation_error', error: e.message }, '[RECOMMENDATIONS]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'RECS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -378,20 +378,20 @@ router.delete('/:id', requireAuth, async (req, res) => {
     const isAdmin = user?.role === 'admin';
     
     if (!isAdmin) {
-      return res.status(403).json({ error: 'Acces refuse' });
+      return res.status(403).json({ error: 'Acces refuse', code: 'RECS_ACCESS_DENIED' });
     }
 
     const id = parseInt(req.params.id);
-    if (isNaN(id)) return res.status(400).json({ error: 'ID invalide' });
+    if (isNaN(id)) return res.status(400).json({ error: 'ID invalide', code: 'RECS_ID_INVALID' });
 
     const [result] = await pool.execute('DELETE FROM error_recommendations WHERE id = ?', [id]);
-    if (result.affectedRows === 0) return res.status(404).json({ error: 'Recommendation introuvable' });
+    if (result.affectedRows === 0) return res.status(404).json({ error: 'Recommendation introuvable', code: 'RECS_NOT_FOUND' });
     
     logger.info({ event: 'recommendation_deleted', id, deleted_by: user.id }, '[RECOMMENDATIONS]');
     res.json({ message: 'Recommandation supprimee' });
   } catch (e) {
     logger.error({ event: 'delete_recommendation_error', error: e.message }, '[RECOMMENDATIONS]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'RECS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -402,15 +402,15 @@ router.post('/:errorGroupId/mark-solved', requireAuth, async (req, res) => {
     const errorGroupId = parseInt(req.params.errorGroupId);
     const { solution } = req.body;
 
-    if (isNaN(errorGroupId)) return res.status(400).json({ error: 'ID de groupe invalide' });
-    if (!solution || !solution.trim()) return res.status(400).json({ error: 'La solution est requise' });
+    if (isNaN(errorGroupId)) return res.status(400).json({ error: 'ID de groupe invalide', code: 'RECS_ERROR_GROUP_ID_INVALID' });
+    if (!solution || !solution.trim()) return res.status(400).json({ error: 'La solution est requise', code: 'RECS_SOLUTION_REQUIRED' });
 
     const scope = userScope(req);
     const [existing] = await pool.execute(
       `SELECT id FROM error_groups WHERE id = ?${scope.sql}`,
       [errorGroupId, ...scope.params]
     );
-    if (!existing.length) return res.status(404).json({ error: 'Groupe d erreurs introuvable' });
+    if (!existing.length) return res.status(404).json({ error: 'Groupe d erreurs introuvable', code: 'RECS_ERROR_GROUP_NOT_FOUND' });
 
     await pool.execute(
       `UPDATE error_groups 
@@ -427,7 +427,7 @@ router.post('/:errorGroupId/mark-solved', requireAuth, async (req, res) => {
     res.json({ message: 'Groupe marque comme resolu' });
   } catch (e) {
     logger.error({ event: 'mark_solved_error', error: e.message }, '[RECOMMENDATIONS]');
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'RECS_UNEXPECTED_ERROR' });
   }
 });
 

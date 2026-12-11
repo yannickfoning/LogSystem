@@ -78,7 +78,7 @@ router.get('/by-category/:category', requireAuth, async (req, res) => {
     const validCategories = ['database', 'authentication', 'performance', 'memory', 'network', 'general'];
 
     if (!validCategories.includes(category)) {
-      return res.status(400).json({ error: 'Catégorie invalide' });
+      return res.status(400).json({ error: 'Catégorie invalide', code: 'RECS_CATEGORY_INVALID' });
     }
 
     const [recommendations] = await pool.execute(
@@ -101,7 +101,7 @@ router.get('/by-category/:category', requireAuth, async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'rec_category_error', error: e.message });
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'RECS_UNEXPECTED_ERROR' });
   }
 });
 
@@ -159,7 +159,7 @@ router.post('/analyze-pattern', requireAuth, async (req, res) => {
     });
   } catch (e) {
     logger.error({ event: 'pattern_analysis_error', error: e.message });
-    res.status(500).json({ error: 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur', code: 'RECS_UNEXPECTED_ERROR' });
   }
 });
 
