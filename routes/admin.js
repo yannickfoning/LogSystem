@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { statfs } from "node:fs/promises";
+import { lstat, readdir, stat, statfs } from "node:fs/promises";
+import path from "node:path";
 import logger from "../config/logger.js";
 import bcrypt from "bcryptjs";
 import pool from "../config/database.js";
@@ -23,6 +24,108 @@ import { getRedisClient, invalidateAllDashboards } from "../services/cacheServic
 
 const router = Router();
 router.use(requireAuth, requireAdmin);
+
+const STORAGE_FILE_LIST_LIMIT = 1000;
+const STORAGE_ENTRY_SCAN_LIMIT = 50000;
+const STORAGE_DIRECTORY_DEPTH_LIMIT = 25;
+
+async function inspectStorageDirectory(rootPath) {
+  let rootStats;
+  try {
+    rootStats = await stat(rootPath);
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return {
+        exists: false,
+        fileCount: 0,
+        symlinkCount: 0,
+        totalSizeBytes: 0,
+        totalSizeMb: 0,
+        entriesScanned: 0,
+        scanComplete: true,
+        filesListed: 0,
+        listingTruncated: false,
+        files: [],
+      };
+    }
+    throw error;
+  }
+
+  if (!rootStats.isDirectory()) {
+    throw new Error("Configured storage path is not a directory");
+  }
+
+  const files = [];
+  const pendingDirectories = [{ absolutePath: rootPath, relativePath: "", depth: 0 }];
+  let fileCount = 0;
+  let symlinkCount = 0;
+  let totalSizeBytes = 0;
+  let entriesScanned = 0;
+  let scanComplete = true;
+
+  for (let index = 0; index < pendingDirectories.length; index += 1) {
+    const current = pendingDirectories[index];
+    const entries = await readdir(current.absolutePath, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const entry of entries) {
+      if (entriesScanned >= STORAGE_ENTRY_SCAN_LIMIT) {
+        scanComplete = false;
+        break;
+      }
+      entriesScanned += 1;
+
+      const absolutePath = path.join(current.absolutePath, entry.name);
+      const relativePath = current.relativePath
+        ? path.join(current.relativePath, entry.name)
+        : entry.name;
+
+      if (entry.isDirectory()) {
+        if (current.depth >= STORAGE_DIRECTORY_DEPTH_LIMIT) {
+          scanComplete = false;
+          continue;
+        }
+        pendingDirectories.push({ absolutePath, relativePath, depth: current.depth + 1 });
+        continue;
+      }
+
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+
+      const entryStats = await lstat(absolutePath);
+      const isSymlink = entry.isSymbolicLink();
+      if (isSymlink) {
+        symlinkCount += 1;
+      } else {
+        fileCount += 1;
+        totalSizeBytes += Number(entryStats.size);
+      }
+
+      if (files.length < STORAGE_FILE_LIST_LIMIT) {
+        files.push({
+          path: relativePath.split(path.sep).join("/"),
+          type: isSymlink ? "symlink" : "file",
+          sizeBytes: Number(entryStats.size),
+          modifiedAt: entryStats.mtime.toISOString(),
+        });
+      }
+    }
+
+    if (!scanComplete) break;
+  }
+
+  return {
+    exists: true,
+    fileCount,
+    symlinkCount,
+    totalSizeBytes,
+    totalSizeMb: Number((totalSizeBytes / 1024 / 1024).toFixed(2)),
+    entriesScanned,
+    scanComplete,
+    filesListed: files.length,
+    listingTruncated: !scanComplete || fileCount + symlinkCount > files.length,
+    files,
+  };
+}
 
 // ─── SYSTEM STATUS ────────────────────────────────────────
 
@@ -904,6 +1007,39 @@ router.post("/purge", validateBody(purgeSchema), async (req, res) => {
 });
 
 // ─── SYSTEM STATS ──────────────────────────────────────
+
+// Read-only inventory of files managed by the import worker.
+router.get("/storage/files", async (req, res) => {
+  try {
+    const uploadRoot = process.cwd();
+    const processedPath = path.resolve(
+      uploadRoot,
+      process.env.UPLOAD_TRAITED_DIR || path.join("uploads", "processed"),
+    );
+    const depotPath = path.resolve(
+      uploadRoot,
+      process.env.UPLOAD_DEPOT_DIR || path.join("uploads", "depot"),
+    );
+
+    const [processed, depot] = await Promise.all([
+      inspectStorageDirectory(processedPath),
+      inspectStorageDirectory(depotPath),
+    ]);
+
+    res.json({
+      inspectedAt: new Date().toISOString(),
+      limits: {
+        listedFilesPerDirectory: STORAGE_FILE_LIST_LIMIT,
+        scannedEntriesPerDirectory: STORAGE_ENTRY_SCAN_LIMIT,
+        directoryDepth: STORAGE_DIRECTORY_DEPTH_LIMIT,
+      },
+      directories: { processed, depot },
+    });
+  } catch (error) {
+    logger.error({ event: "admin_storage_diagnostics_error", error: error.message }, "[ADMIN]");
+    res.status(500).json({ error: "Erreur serveur", code: "ADMIN_UNEXPECTED_ERROR" });
+  }
+});
 
 router.get("/system-stats", async (req, res) => {
   try {
