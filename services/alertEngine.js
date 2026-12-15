@@ -12,6 +12,7 @@ import {
 const ALERT_EVAL_INTERVAL = parseInt(process.env.ALERT_EVAL_INTERVAL || '60000', 10);
 const SAFETY_INTERVAL = parseInt(process.env.SAFETY_INTERVAL || ALERT_EVAL_INTERVAL.toString(), 10); // Fix #3: Use ALERT_EVAL_INTERVAL (60s) instead of 10s to prevent DB saturation
 const ALERT_DEBOUNCE_MS = parseInt(process.env.ALERT_DEBOUNCE_MS || '2000', 10); // P-06: Debounce 2-5s per userId
+const ERROR_RATE_MIN_SAMPLE_COUNT = 20;
 
 let alertWorker = null;
 const alertEngineBus = new EventEmitter(); // FIX #5: Bus event-driven
@@ -74,7 +75,7 @@ async function ensureDefaultAlertRules() {
     ['CRITICAL détecté', 'Alerte immédiate sur toute occurrence CRITICAL', 'level', 'CRITICAL', 1, 60, 'critical', 10],
     ['Événements sécurité', 'Détecte 3+ événements de sécurité', 'level', 'SECURITY', 3, 30, 'critical', 15],
     ['Volume anormal', 'Alerte sur un volume de logs inhabituel (5000/h)', 'count', 'all', 5000, 60, 'medium', 60],
-    ['Erreurs critiques (1h)', 'Plus de 50 erreurs ERROR/CRITICAL sur 1 heure', 'level', 'ERROR', 50, 60, 'high', 30],
+    ['Erreurs fréquentes (ERROR, 1h)', 'Détecte au moins 50 logs ERROR sur une heure', 'level', 'ERROR', 50, 60, 'high', 30],
     ['Pic de WARNINGs', 'Détecte 100+ warnings sur 15 minutes', 'level', 'WARNING', 100, 15, 'medium', 20],
   ];
 
@@ -94,6 +95,19 @@ async function ensureDefaultAlertRules() {
   }
 
   for (const [name, description, conditionType, conditionValue, thresholdValue, timeWindow, severity, cooldown] of allRules) {
+    // Avoid duplicating legacy rule 8 during deployment before the reviewed
+    // data seed renames its existing row.
+    if (name === 'Erreurs fréquentes (ERROR, 1h)') {
+      const [legacyRule] = await pool.execute(
+        `SELECT id FROM alert_rules
+         WHERE name = 'Erreurs critiques (1h)' AND is_global = 1 AND is_active = 1
+           AND condition_type = 'level' AND condition_value = 'ERROR'
+           AND threshold_value = 50 AND time_window_minutes = 60
+         LIMIT 1`
+      );
+      if (legacyRule.length) continue;
+    }
+
     await pool.execute(
       `INSERT INTO alert_rules (name, description, condition_type, condition_value, threshold_value, time_window_minutes, severity, cooldown_minutes, is_active, is_global, applicable_to_users, created_by)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, NULL, ?
@@ -206,9 +220,11 @@ async function evalRule(rule, targetUserId = rule.created_by || null) {
         'php', 'odoo', 'json', 'jsonl', 'csv', 'xml', 'text',
       ]);
       const parserFormat = String(fingerprintCriteria.format || fingerprintCriteria.parser_format || '').toLowerCase();
+      const excludedParserFormat = String(fingerprintCriteria.exclude_format || '').toLowerCase();
       const eventType = String(fingerprintCriteria.event || fingerprintCriteria.event_type || '');
       const excludedEventType = String(fingerprintCriteria.exclude_event_type || '');
       if (!levels.length || (parserFormat && !allowedFormats.has(parserFormat))
+        || (excludedParserFormat && !allowedFormats.has(excludedParserFormat))
         || !/^[a-z0-9_.-]{0,80}$/i.test(eventType)
         || !/^[a-z0-9_.-]{0,80}$/i.test(excludedEventType)) return null;
 
@@ -218,6 +234,10 @@ async function evalRule(rule, targetUserId = rule.created_by || null) {
       if (parserFormat) {
         criteriaSql += ' AND LOWER(parser_format) = ?';
         criteriaParams.push(parserFormat);
+      }
+      if (excludedParserFormat) {
+        criteriaSql += ' AND (parser_format IS NULL OR LOWER(parser_format) <> ?)';
+        criteriaParams.push(excludedParserFormat);
       }
       if (eventType) {
         criteriaSql += ' AND event_type = ?';
@@ -298,8 +318,12 @@ async function evalRule(rule, targetUserId = rule.created_by || null) {
     const errors = rows[0]?.errors || 0;
     const rate = total > 0 ? Math.min(100, (errors / total) * 100) : 0;
     const threshold = parseFloat(effectiveValue) || effectiveThreshold || 10;
-    if (total > 0 && rate > threshold) {
-      return createAlert(rule, `Taux d'erreur ${rate.toFixed(1)}% (> ${threshold}%) sur ${rule.time_window_minutes} min`, targetUserId);
+    if (total >= ERROR_RATE_MIN_SAMPLE_COUNT && rate > threshold) {
+      return createAlert(
+        rule,
+        `Taux d'erreur ${rate.toFixed(1)}% (${errors}/${total} logs, > ${threshold}%) sur ${rule.time_window_minutes} min`,
+        targetUserId,
+      );
     }
   } else if (conditionType === 'level_count') {
     const levels = String(effectiveValue || '').split('|').map(normalizeLevel);
