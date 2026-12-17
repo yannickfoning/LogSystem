@@ -881,6 +881,19 @@
     return val;
   }
 
+  function translateApiError(response, fallbackMessage) {
+    var errorMessage = response && typeof response.error === 'string' ? response.error : '';
+    var code = response && typeof response.code === 'string' ? response.code.trim() : '';
+
+    if (code) {
+      var key = 'api.error.' + code;
+      var translated = t(key, undefined, errorMessage || fallbackMessage);
+      if (translated !== key) return translated;
+    }
+
+    return errorMessage || fallbackMessage || '';
+  }
+
   function refreshPage() {
     document.documentElement.lang = lang;
     applyAll();
@@ -952,6 +965,7 @@
 
   window.i18n = {
     t: t,
+    translateApiError: translateApiError,
     setLang: setLang,
     getLang: getLang,
     getCurrentLanguage: getLang,
