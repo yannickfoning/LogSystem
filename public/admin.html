@@ -518,7 +518,7 @@
         }).catch(function(error) {
           document.getElementById('users-count').textContent = 'Impossible de charger les utilisateurs';
           document.getElementById('users-body').innerHTML =
-            '<tr><td colspan="7" class="text-danger">' + esc(error && (error.error || error.message) || 'Erreur serveur') + '</td></tr>';
+            '<tr><td colspan="7" class="text-danger">' + esc(window.i18n.translateApiError(error, error && error.message || 'Erreur serveur')) + '</td></tr>';
         });
       }
 
@@ -582,7 +582,7 @@
           window.toast.success(id ? 'Utilisateur modifié' : 'Utilisateur créé');
           document.getElementById('user-modal').classList.remove('active');
           loadUsers();
-        }).catch(function(err) { window.toast.error(err.error || 'Erreur'); });
+        }).catch(function(err) { window.toast.error(window.i18n.translateApiError(err, 'Erreur')); });
       });
 
       document.getElementById('pwd-form').addEventListener('submit', function(e) {
@@ -592,7 +592,7 @@
         }).then(function() {
           window.toast.success('Mot de passe réinitialisé');
           document.getElementById('pwd-modal').classList.remove('active');
-        }).catch(function(err) { window.toast.error(err.error || 'Erreur'); });
+        }).catch(function(err) { window.toast.error(window.i18n.translateApiError(err, 'Erreur')); });
       });
 
       ['user-modal-close','user-modal-cancel'].forEach(function(id) {
@@ -632,7 +632,7 @@
         }).catch(function(error) {
           document.getElementById('recommendations-count').textContent = 'Impossible de charger les recommandations';
           document.getElementById('recommendations-body').innerHTML =
-            '<tr><td colspan="5" class="text-danger">' + esc(error && (error.error || error.message) || 'Erreur serveur') + '</td></tr>';
+            '<tr><td colspan="5" class="text-danger">' + esc(window.i18n.translateApiError(error, error && error.message || 'Erreur serveur')) + '</td></tr>';
         });
       }
 
@@ -731,7 +731,7 @@
           window.toast.success(id ? 'Recommandation modifiée' : 'Recommandation créée');
           closeRecommendationPanel();
           loadRecommendations();
-        }).catch(function(err) { window.toast.error(err.error || 'Erreur'); });
+        }).catch(function(err) { window.toast.error(window.i18n.translateApiError(err, 'Erreur')); });
       });
 
       document.getElementById('recommendation-panel-cancel').addEventListener('click', closeRecommendationPanel);
@@ -898,7 +898,7 @@
           window.toast.success(id ? 'Règle modifiée' : 'Règle créée');
           document.getElementById('rule-modal').classList.remove('active');
           loadRules();
-        }).catch(function(err) { window.toast.error(err.error || 'Erreur'); });
+        }).catch(function(err) { window.toast.error(window.i18n.translateApiError(err, 'Erreur')); });
       });
 
       // AUDIT
@@ -924,9 +924,9 @@
           document.getElementById('audit-pagination').innerHTML = paginationHtml(auditPage, resp.pagination.pages);
         }).catch(function(err) {
           var tb = document.getElementById('audit-body');
-          if (tb) tb.innerHTML = '<tr><td colspan="6" class="no-data">Erreur chargement audit: ' + esc(err.error || err.message || 'Erreur serveur') + '</td></tr>';
+          if (tb) tb.innerHTML = '<tr><td colspan="6" class="no-data">Erreur chargement audit: ' + esc(window.i18n.translateApiError(err, err && err.message || 'Erreur serveur')) + '</td></tr>';
           document.getElementById('audit-pagination').innerHTML = '';
-          if (window.toast) window.toast.error(err.error || 'Erreur chargement audit');
+          if (window.toast) window.toast.error(window.i18n.translateApiError(err, 'Erreur chargement audit'));
         });
       }
 
@@ -952,8 +952,8 @@
           document.getElementById('retention-stats').innerHTML = html;
         }).catch(function(err) {
           var stats = document.getElementById('retention-stats');
-          if (stats) stats.textContent = err.error || err.message || 'Erreur serveur';
-          if (window.toast) window.toast.error(err.error || 'Erreur de chargement de la rétention');
+          if (stats) stats.textContent = window.i18n.translateApiError(err, err && err.message || 'Erreur serveur');
+          if (window.toast) window.toast.error(window.i18n.translateApiError(err, 'Erreur de chargement de la rétention'));
         });
       }
 
@@ -968,7 +968,7 @@
           }, 0);
           window.toast.success(window.i18n.t('admin.retention_complete') + ' · ' + window.i18n.t('admin.logs_deleted', { count: deleted }));
           loadRetention();
-        }).catch(function(err) { window.toast.error(err.error || 'Erreur'); })
+        }).catch(function(err) { window.toast.error(window.i18n.translateApiError(err, 'Erreur')); })
         .finally(function() { btn.disabled = false; btn.textContent = window.i18n.t('admin.run_retention'); });
       });
 
@@ -1002,7 +1002,7 @@
             window.toast.success(window.i18n.t('admin.logs_deleted', { count: Number(result.deleted) || 0 }));
             loadRetention();
           });
-        }).catch(function(err) { window.toast.error(err.error || 'Erreur'); })
+        }).catch(function(err) { window.toast.error(window.i18n.translateApiError(err, 'Erreur')); })
         .finally(function() { btn.disabled = false; });
       });
 
