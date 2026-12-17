@@ -21,11 +21,11 @@ router.post('/email', async (req, res) => {
     const { emailTo, logIds, subject, options } = req.body;
     
     if (!emailTo) {
-      return res.status(400).json({ error: 'Email address required' });
+      return res.status(400).json({ error: 'Email address required', code: 'SHARE_EMAIL_REQUIRED' });
     }
     
-    if (!logIds || !Array.isArray(logIds)) {
-      return res.status(400).json({ error: 'Log IDs array required' });
+    if (!Array.isArray(logIds) || logIds.length === 0) {
+      return res.status(400).json({ error: 'Log IDs array required', code: 'SHARE_LOG_IDS_REQUIRED' });
     }
     
     const result = await shareLogsByEmail(userId, emailTo, logIds, subject, {
@@ -36,7 +36,10 @@ router.post('/email', async (req, res) => {
     
   } catch (error) {
     logger.error({ event: 'share_email_error', error: error.message });
-    res.status(error.statusCode || 500).json({ error: error.message || 'Failed to share via email' });
+    res.status(error.statusCode || 500).json({
+      error: error.message || 'Failed to share via email',
+      code: error.shareCode || 'SHARE_UNEXPECTED_ERROR',
+    });
   }
 });
 
@@ -50,11 +53,11 @@ router.post('/whatsapp', async (req, res) => {
     const { phoneNumber, logIds, message, options } = req.body;
     
     if (!phoneNumber) {
-      return res.status(400).json({ error: 'Phone number required' });
+      return res.status(400).json({ error: 'Phone number required', code: 'SHARE_PHONE_REQUIRED' });
     }
     
-    if (!logIds || !Array.isArray(logIds)) {
-      return res.status(400).json({ error: 'Log IDs array required' });
+    if (!Array.isArray(logIds) || logIds.length === 0) {
+      return res.status(400).json({ error: 'Log IDs array required', code: 'SHARE_LOG_IDS_REQUIRED' });
     }
     
     const result = await shareLogsByWhatsApp(userId, phoneNumber, logIds, message, {
@@ -65,7 +68,10 @@ router.post('/whatsapp', async (req, res) => {
     
   } catch (error) {
     logger.error({ event: 'share_whatsapp_error', error: error.message });
-    res.status(error.statusCode || 500).json({ error: error.message || 'Failed to share via WhatsApp' });
+    res.status(error.statusCode || 500).json({
+      error: error.message || 'Failed to share via WhatsApp',
+      code: error.shareCode || 'SHARE_UNEXPECTED_ERROR',
+    });
   }
 });
 
@@ -78,8 +84,8 @@ router.post('/link', async (req, res) => {
     const userId = req.session.user.id;
     const { logIds, expiresHours } = req.body;
     
-    if (!logIds || !Array.isArray(logIds)) {
-      return res.status(400).json({ error: 'Log IDs array required' });
+    if (!Array.isArray(logIds) || logIds.length === 0) {
+      return res.status(400).json({ error: 'Log IDs array required', code: 'SHARE_LOG_IDS_REQUIRED' });
     }
     
     const baseUrl = `${req.protocol}://${req.get('host')}`;
@@ -88,7 +94,10 @@ router.post('/link', async (req, res) => {
     
   } catch (error) {
     logger.error({ event: 'share_link_error', error: error.message });
-    res.status(500).json({ error: error.message || 'Failed to generate shareable link' });
+    res.status(500).json({
+      error: error.message || 'Failed to generate shareable link',
+      code: error.shareCode || 'SHARE_UNEXPECTED_ERROR',
+    });
   }
 });
 
@@ -115,7 +124,7 @@ router.get('/config', async (req, res) => {
     
   } catch (error) {
     logger.error({ event: 'share_config_error', error: error.message });
-    res.status(500).json({ error: 'Failed to get sharing configuration' });
+    res.status(500).json({ error: 'Failed to get sharing configuration', code: 'SHARE_CONFIGURATION_FAILED' });
   }
 });
 

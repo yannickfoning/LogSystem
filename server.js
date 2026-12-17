@@ -137,7 +137,7 @@ app.use(globalLimiter);
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, max: 10,
-  message: { error: 'Trop de tentatives de connexion. Réessayez dans 15 minutes.' },
+  message: { error: 'Trop de tentatives de connexion. Réessayez dans 15 minutes.', code: 'RATE_LIMIT_AUTH' },
   standardHeaders: true, legacyHeaders: false
 });
 
@@ -234,6 +234,7 @@ app.get('/health', async (req, res) => {
       status: 'degraded',
       database: 'query_failed',
       error: error.message,
+      code: 'DB_UNAVAILABLE',
       timestamp: new Date().toISOString(),
       uptime: process.uptime()
     });
@@ -270,7 +271,7 @@ app.use(multerErrorHandler);
 app.use((err, req, res, next) => {
   logger.error({ event: 'express_error', message: err.message, path: req.path });
   if (res.headersSent) return next(err);
-  res.status(500).json({ error: 'Erreur interne du serveur' });
+  res.status(500).json({ error: 'Erreur interne du serveur', code: 'SERVER_UNEXPECTED_ERROR' });
 });
 
 // ── Start ───────────────────────────────────────────────────────────────────────────

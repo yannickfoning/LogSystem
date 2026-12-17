@@ -60,23 +60,29 @@ export function csrfValidation(req, res, next) {
   // For authenticated requests, CSRF protection is mandatory
   if (hasSession) {
     if (!cookieToken || !headerToken) {
-      return res.status(403).json({ error: 'Token CSRF manquant pour requête authentifiée' });
+      return res.status(403).json({ error: 'Token CSRF manquant pour requête authentifiée', code: 'CSRF_TOKEN_MISSING' });
     }
 
-    const bc = Buffer.from(cookieToken, 'utf8');
-    const bh = Buffer.from(headerToken, 'utf8');
+    let bc;
+    let bh;
+    try {
+      bc = Buffer.from(cookieToken, 'utf8');
+      bh = Buffer.from(headerToken, 'utf8');
+    } catch (_e) {
+      return res.status(500).json({ error: 'Erreur de validation CSRF', code: 'CSRF_VALIDATION_FAILED' });
+    }
 
     if (bc.length !== bh.length) {
-      return res.status(403).json({ error: 'Token CSRF invalide' });
+      return res.status(403).json({ error: 'Token CSRF invalide', code: 'CSRF_TOKEN_INVALID' });
     }
 
     try {
       const match = crypto.timingSafeEqual(bc, bh);
       if (!match) {
-        return res.status(403).json({ error: 'Token CSRF invalide' });
+        return res.status(403).json({ error: 'Token CSRF invalide', code: 'CSRF_TOKEN_INVALID' });
       }
     } catch (_e) {
-      return res.status(403).json({ error: 'Token CSRF invalide' });
+      return res.status(403).json({ error: 'Token CSRF invalide', code: 'CSRF_TOKEN_INVALID' });
     }
   }
   // For unauthenticated requests, allow without CSRF (for public endpoints like login)

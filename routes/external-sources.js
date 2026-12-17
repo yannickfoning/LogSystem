@@ -49,7 +49,7 @@ router.get('/', async (req, res) => {
     res.json(sourcesWithStatus);
   } catch (e) {
     logger.error({ event: 'external_sources_list_failed', error: e.message }, '[EXTERNAL_SOURCES]');
-    res.status(500).json({ error: 'Failed to fetch external sources' });
+    res.status(500).json({ error: 'Failed to fetch external sources', code: 'EXTSRC_LIST_FAILED' });
   }
 });
 
@@ -118,7 +118,7 @@ router.post('/', requireAdmin, validateBody(externalSourceSchema), async (req, r
     res.json({ success: true, id: result.insertId, webhook_secret });
   } catch (e) {
     logger.error({ event: 'external_source_create_failed', error: e.message }, '[EXTERNAL_SOURCES]');
-    res.status(500).json({ error: 'Failed to create external source' });
+    res.status(500).json({ error: 'Failed to create external source', code: 'EXTSRC_CREATE_FAILED' });
   }
 });
 
@@ -187,7 +187,15 @@ router.put('/:id', requireAdmin, async (req, res) => {
     }
 
     if (fields.length === 0) {
-      return res.status(400).json({ error: 'No fields to update' });
+      return res.status(400).json({ error: 'No fields to update', code: 'EXTSRC_NO_FIELDS_TO_UPDATE' });
+    }
+
+    const [existingSource] = await pool.execute(
+      'SELECT id FROM external_log_sources WHERE id = ?',
+      [sourceId]
+    );
+    if (existingSource.length === 0) {
+      return res.status(404).json({ error: 'External source not found', code: 'EXTSRC_NOT_FOUND' });
     }
 
     params.push(sourceId);
@@ -222,7 +230,7 @@ router.put('/:id', requireAdmin, async (req, res) => {
     res.json({ success: true });
   } catch (e) {
     logger.error({ event: 'external_source_update_failed', error: e.message }, '[EXTERNAL_SOURCES]');
-    res.status(500).json({ error: 'Failed to update external source' });
+    res.status(500).json({ error: 'Failed to update external source', code: 'EXTSRC_UPDATE_FAILED' });
   }
 });
 
@@ -242,7 +250,7 @@ router.delete('/:id', requireAdmin, async (req, res) => {
     );
 
     if (result.affectedRows === 0) {
-      return res.status(404).json({ error: 'External source not found' });
+      return res.status(404).json({ error: 'External source not found', code: 'EXTSRC_NOT_FOUND' });
     }
 
     await recordAudit({
@@ -258,7 +266,7 @@ router.delete('/:id', requireAdmin, async (req, res) => {
     res.json({ success: true });
   } catch (e) {
     logger.error({ event: 'external_source_delete_failed', error: e.message }, '[EXTERNAL_SOURCES]');
-    res.status(500).json({ error: 'Failed to delete external source' });
+    res.status(500).json({ error: 'Failed to delete external source', code: 'EXTSRC_DELETE_FAILED' });
   }
 });
 
@@ -275,7 +283,7 @@ router.post('/:id/test', requireAdmin, async (req, res) => {
     );
 
     if (sources.length === 0) {
-      return res.status(404).json({ error: 'External source not found' });
+      return res.status(404).json({ error: 'External source not found', code: 'EXTSRC_NOT_FOUND' });
     }
 
     const source = sources[0];
@@ -293,7 +301,8 @@ router.post('/:id/test', requireAdmin, async (req, res) => {
     logger.error({ event: 'external_source_test_failed', error: e.message }, '[EXTERNAL_SOURCES]');
     res.status(500).json({ 
       error: 'Connection test failed', 
-      details: e.message 
+      details: e.message,
+      code: 'EXTSRC_CONNECTION_TEST_FAILED',
     });
   }
 });
@@ -311,13 +320,13 @@ router.post('/:id/start', requireAdmin, async (req, res) => {
     );
 
     if (sources.length === 0) {
-      return res.status(404).json({ error: 'External source not found' });
+      return res.status(404).json({ error: 'External source not found', code: 'EXTSRC_NOT_FOUND' });
     }
 
     const source = sources[0];
     
     if (source.source_type === 'webhook') {
-      return res.status(400).json({ error: 'Webhooks are passive, cannot start polling' });
+      return res.status(400).json({ error: 'Webhooks are passive, cannot start polling', code: 'EXTSRC_WEBHOOK_POLLING_UNSUPPORTED' });
     }
 
     await pool.execute(
@@ -330,7 +339,7 @@ router.post('/:id/start', requireAdmin, async (req, res) => {
     res.json({ success: true, message: 'Polling started' });
   } catch (e) {
     logger.error({ event: 'external_source_start_failed', error: e.message }, '[EXTERNAL_SOURCES]');
-    res.status(500).json({ error: 'Failed to start polling' });
+    res.status(500).json({ error: 'Failed to start polling', code: 'EXTSRC_POLLING_START_FAILED' });
   }
 });
 
@@ -352,7 +361,7 @@ router.post('/:id/stop', requireAdmin, async (req, res) => {
     res.json({ success: true, message: 'Polling stopped' });
   } catch (e) {
     logger.error({ event: 'external_source_stop_failed', error: e.message }, '[EXTERNAL_SOURCES]');
-    res.status(500).json({ error: 'Failed to stop polling' });
+    res.status(500).json({ error: 'Failed to stop polling', code: 'EXTSRC_POLLING_STOP_FAILED' });
   }
 });
 
@@ -366,7 +375,7 @@ router.get('/status', requireAdmin, async (req, res) => {
     res.json(status);
   } catch (e) {
     logger.error({ event: 'poller_status_failed', error: e.message }, '[EXTERNAL_SOURCES]');
-    res.status(500).json({ error: 'Failed to get poller status' });
+    res.status(500).json({ error: 'Failed to get poller status', code: 'EXTSRC_POLLER_STATUS_FAILED' });
   }
 });
 
@@ -380,7 +389,7 @@ router.post('/initialize', requireAdmin, async (req, res) => {
     res.json({ success: true, message: `Initialized ${count} external sources` });
   } catch (e) {
     logger.error({ event: 'external_sources_init_failed', error: e.message }, '[EXTERNAL_SOURCES]');
-    res.status(500).json({ error: 'Failed to initialize external sources' });
+    res.status(500).json({ error: 'Failed to initialize external sources', code: 'EXTSRC_INITIALIZATION_FAILED' });
   }
 });
 

@@ -153,12 +153,17 @@ export async function shareLogsByEmail(userId, emailTo, logIds, subject, options
     }
 
     const emailContent = prepareEmailContent(logs, subject, options.includeSummary !== false);
-    await sendEmail({
-      to: emailTo,
-      subject: emailContent.subject,
-      html: emailContent.html,
-      attachments: emailContent.attachments,
-    });
+    try {
+      await sendEmail({
+        to: emailTo,
+        subject: emailContent.subject,
+        html: emailContent.html,
+        attachments: emailContent.attachments,
+      });
+    } catch (error) {
+      if (error && typeof error === 'object') error.shareCode = 'SHARE_EMAIL_FAILED';
+      throw error;
+    }
     logger.info({ event: 'email_share_sent', userId, logCount: logs.length });
     return {
       success: true,
@@ -215,7 +220,13 @@ export async function shareLogsByWhatsApp(userId, phoneNumber, logIds, message, 
       logs.length > 5 ? `(${logs.length - 5} autre(s) log(s) non inclus)` : '',
     ].filter(Boolean);
     const whatsappMessage = lines.join('\n\n').slice(0, 1400);
-    const delivery = await sendWhatsApp({ to: phoneNumber, body: whatsappMessage });
+    let delivery;
+    try {
+      delivery = await sendWhatsApp({ to: phoneNumber, body: whatsappMessage });
+    } catch (error) {
+      if (error && typeof error === 'object') error.shareCode = 'SHARE_WHATSAPP_FAILED';
+      throw error;
+    }
     logger.info({ event: 'whatsapp_share_sent', userId, logCount: logs.length, status: delivery.status });
     return {
       success: true,
@@ -263,7 +274,13 @@ export async function generateShareableLink(userId, logIds, baseUrl, expiresHour
     }
     
     // Store link in database
-    const linkId = await storeSharedLink(pool, userId, logIds, expiresHours);
+    let linkId;
+    try {
+      linkId = await storeSharedLink(pool, userId, logIds, expiresHours);
+    } catch (error) {
+      if (error && typeof error === 'object') error.shareCode = 'SHARE_LINK_GENERATION_FAILED';
+      throw error;
+    }
     const link = `${baseUrl}/shared/${linkId}`;
     
     logger.info({ 

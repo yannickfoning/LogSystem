@@ -127,9 +127,10 @@ export function validateBody(schema) {
         return res.status(400).json({
           error: "Validation failed",
           details: error.errors.map((e) => e.message),
+          code: 'VALIDATION_FAILED',
         });
       }
-      return res.status(400).json({ error: "Validation error" });
+      return res.status(400).json({ error: "Validation error", code: 'VALIDATION_FAILED' });
     }
   };
 }

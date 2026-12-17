@@ -13,7 +13,7 @@ import logger from '../config/logger.js';
 export function scopeGuard(req, res, next) {
   // Verify user is authenticated
   if (!req.session?.user?.id) {
-    return res.status(401).json({ error: 'Non authentifié' });
+    return res.status(401).json({ error: 'Non authentifié', code: 'SCOPE_UNAUTHENTICATED' });
   }
   
   // Inject scoped user ID for easy access in routes
@@ -62,11 +62,11 @@ export function verifyResourceOwnership(resourceUserId, authenticatedUserId, isA
  */
 export function requireAdmin(req, res, next) {
   if (!req.session?.user?.id) {
-    return res.status(401).json({ error: 'Non authentifié' });
+    return res.status(401).json({ error: 'Non authentifié', code: 'SCOPE_UNAUTHENTICATED' });
   }
   
   if (req.session.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Accès administrateur requis' });
+    return res.status(403).json({ error: 'Accès administrateur requis', code: 'SCOPE_ADMIN_REQUIRED' });
   }
   
   req.scopedUserId = req.session.user.id;
@@ -82,7 +82,7 @@ export function verifyResourceScope(resourceIdParamName = 'id') {
   return async (req, res, next) => {
     try {
       if (!req.session?.user?.id) {
-        return res.status(401).json({ error: 'Non authentifié' });
+        return res.status(401).json({ error: 'Non authentifié', code: 'SCOPE_UNAUTHENTICATED' });
       }
       
       const resourceId = req.params[resourceIdParamName] || req.query[resourceIdParamName];
@@ -99,7 +99,7 @@ export function verifyResourceScope(resourceIdParamName = 'id') {
       next();
     } catch (e) {
       logger.error({ event: 'scope_guard_failed', error: e.message, path: req.path }, '[SCOPE_GUARD]');
-      res.status(500).json({ error: 'Erreur vérification scope' });
+      res.status(500).json({ error: 'Erreur vérification scope', code: 'SCOPE_CHECK_FAILED' });
     }
   };
 }
