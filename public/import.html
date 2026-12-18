@@ -470,7 +470,7 @@
                 });
             }
         } catch (error) {
-            failJob(error && error.error ? error.error : error.message);
+            failJob(window.i18n.translateApiError(error, (error && error.message) || "Erreur lors du suivi de l’import."));
         } finally {
             pollInFlight = false;
         }
@@ -504,7 +504,7 @@
                 button.disabled = false;
                 button.textContent = "Annuler";
             }
-            showToast("error", error && error.error ? error.error : "Impossible d’annuler cet import.");
+            showToast("error", window.i18n.translateApiError(error, "Impossible d’annuler cet import."));
         }
     }
 
@@ -537,7 +537,7 @@
         } catch (error) {
             resetProgress();
             restoreImportButton();
-            showToast("error", error && error.error ? error.error : error.message || "Erreur lors de l’envoi");
+            showToast("error", window.i18n.translateApiError(error, (error && error.message) || "Erreur lors de l’envoi"));
         }
     });
 
@@ -640,9 +640,7 @@
                 (summary.error_message ? "<p>Message : " + escapeHtml(summary.error_message) + "</p>" : "") +
                 (Number(summary.rejectedLineDetailsTruncated) > 0 ? "<p>Détails tronqués : " + escapeHtml(summary.rejectedLineDetailsTruncated) + " ligne(s)</p>" : "") + lines;
         }).catch(function (error) {
-            content.textContent = error && error.error
-                ? error.error
-                : (error && error.message ? error.message : "Impossible de charger le résumé.");
+            content.textContent = window.i18n.translateApiError(error, (error && error.message) || "Impossible de charger le résumé.");
             showToast("error", content.textContent);
         }).finally(function () {
             panel.removeAttribute("aria-busy");
