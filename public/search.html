@@ -260,7 +260,7 @@
           document.getElementById('logs-pagination').innerHTML = paginationHtml(currentPage, totalPages);
         }).catch(function(err) {
           if (requestSequence !== searchRequestSequence) return;
-          var message = (err && (err.error || err.message)) || 'Erreur lors de la recherche';
+          var message = window.i18n.translateApiError(err, (err && err.message) || 'Erreur lors de la recherche');
           tb.innerHTML = '<tr><td colspan="6" class="no-data">' + esc(message) + '</td></tr>';
           document.getElementById('results-count').textContent = 'Recherche impossible';
           renderFacets({});
@@ -611,7 +611,7 @@
 
       function reportShareResult(error, successMessage) {
         var status = document.getElementById('share-status');
-        status.textContent = error ? (error.error || error.message || 'Échec de l’envoi.') : successMessage;
+        status.textContent = error ? window.i18n.translateApiError(error, (error && error.message) || 'Échec de l’envoi.') : successMessage;
         status.style.color = error ? 'var(--danger, #dc2626)' : 'var(--success, #059669)';
       }
 
