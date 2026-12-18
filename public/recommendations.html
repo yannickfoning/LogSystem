@@ -255,6 +255,7 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.0/js/bootstrap.bundle.min.js"></script>
+  <script src="/i18n.js"></script>
   <script>
     let editModal;
 
@@ -337,7 +338,7 @@
           showSuccess('Recommandation ajoutée avec succès');
         } else {
           const error = await response.json();
-          showError(error.error || 'Erreur lors de l\'ajout');
+          showError(window.i18n.translateApiError(error, 'Erreur lors de l\'ajout'));
         }
       } catch (error) {
         console.error('Error adding recommendation:', error);
@@ -410,7 +411,7 @@
           showSuccess('Recommandation mise à jour');
         } else {
           const error = await response.json();
-          showError(error.error || 'Erreur lors de la modification');
+          showError(window.i18n.translateApiError(error, 'Erreur lors de la modification'));
         }
       } catch (error) {
         console.error('Error saving recommendation:', error);
@@ -434,7 +435,7 @@
           showSuccess('Recommandation supprimée');
         } else {
           const error = await response.json();
-          showError(error.error || 'Erreur lors de la suppression');
+          showError(window.i18n.translateApiError(error, 'Erreur lors de la suppression'));
         }
       } catch (error) {
         console.error('Error deleting recommendation:', error);
