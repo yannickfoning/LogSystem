@@ -758,7 +758,7 @@
         }
       }).catch(function(e){
         console.error('[ERROR] loadLevelChart failed:', e);
-        if (window.toast) toast.error((e && e.error) || 'Erreur répartition par niveau');
+        if (window.toast) toast.error(window.i18n.translateApiError(e, 'Erreur répartition par niveau'));
       });
     }
 
@@ -1147,7 +1147,7 @@
       }).catch(function(e){
         if (requestId !== topErrorsRequestId) return;
         var list = document.getElementById('top-errors-list');
-        var message = (e && (e.error || e.message)) || 'Erreur de chargement des groupes d’erreurs';
+        var message = window.i18n.translateApiError(e, e && e.message || 'Erreur de chargement des groupes d’erreurs');
         list.innerHTML = '<p class="cell-error">'+esc(message)+'</p>';
         console.error('[ERROR] loadTopErrors failed:', e);
       });
@@ -1253,7 +1253,7 @@ function showErrorGroupDetail(fingerprint, fallbackLogId) {
       body.innerHTML = renderErrorGroupAnalysis(d, fingerprint, fallbackLogId, null);
     });
   }).catch(function(e) {
-    var msg = (e && (e.error || e.message)) || 'Erreur de chargement';
+    var msg = window.i18n.translateApiError(e, e && e.message || 'Erreur de chargement');
     if (fallbackLogId) { showLogDetail(fallbackLogId); }
     else { document.getElementById('modal-detail-body').innerHTML = '<p style="color:var(--accent-red);">Erreur: ' + esc(msg) + '</p>'; }
   });
@@ -1348,7 +1348,7 @@ function showLogDetail(logId){
           body.innerHTML = baseHtml + renderRelatedLogPanels();
         });
       }).catch(function(e){
-        var msg = (e && (e.error || e.message)) || 'Erreur de chargement';
+        var msg = window.i18n.translateApiError(e, e && e.message || 'Erreur de chargement');
         document.getElementById('modal-detail-body').innerHTML = '<p style="color:var(--accent-red);">Erreur: '+esc(msg)+'</p>';
       });
     }
@@ -1368,7 +1368,7 @@ function showLogDetail(logId){
         body.innerHTML = '<div class="section-title">Alerte</div>' + renderKV(alert);
         if (alert.status === 'new') markAlertRead(alertId).then(function(){ loadAlerts(); loadSummary(); });
       }).catch(function(e){
-        var msg = (e && (e.error || e.message)) || 'Erreur de chargement';
+        var msg = window.i18n.translateApiError(e, e && e.message || 'Erreur de chargement');
         document.getElementById('modal-detail-body').innerHTML = '<p style="color:var(--accent-red);">Erreur: '+esc(msg)+'</p>';
       });
     }
