@@ -75,7 +75,9 @@
       var data = await resp.json();
 
       if (!resp.ok) {
-        errorDiv.textContent = data.error || (window.i18n ? window.i18n.t('login.error.invalid') : 'Identifiants invalides');
+        errorDiv.textContent = window.i18n
+          ? window.i18n.translateApiError(data, window.i18n.t('login.error.invalid'))
+          : (data.error || 'Identifiants invalides');
         errorDiv.style.display = 'block';
         loginBtn.disabled = false;
         loginBtn.textContent = window.i18n ? window.i18n.t('login.btn') : 'Se connecter';
