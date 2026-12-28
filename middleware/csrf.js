@@ -63,6 +63,11 @@ export function csrfValidation(req, res, next) {
       return res.status(403).json({ error: 'Token CSRF manquant pour requête authentifiée', code: 'CSRF_TOKEN_MISSING' });
     }
 
+    const expectedToken = generateCsrfToken(req.sessionID || req.session?.id || 'anonymous');
+    if (headerToken !== expectedToken) {
+      return res.status(403).json({ error: 'Token CSRF invalide', code: 'CSRF_TOKEN_INVALID' });
+    }
+
     let bc;
     let bh;
     try {
