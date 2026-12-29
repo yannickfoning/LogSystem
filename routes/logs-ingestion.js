@@ -60,9 +60,15 @@ async function handleIngestBatch(req, res) {
         const normalizedLevel = normalizeLevel(logEntry.level || 'INFO');
         const normalizedMessage = normalizeMessage(logEntry.message || '');
         const eventType = classifyLog(normalizedMessage, logEntry.service || 'http-ingest', logEntry.service);
-        
+
+        const parsedTs = logEntry.timestamp ? new Date(logEntry.timestamp) : null;
+        const tsValid = parsedTs && !Number.isNaN(parsedTs.getTime());
+        const tsMysql = (tsValid ? parsedTs : new Date())
+          .toISOString().slice(0, 19).replace('T', ' ');
+
         const enriched = enrichLogMetadata({
-          timestamp: logEntry.timestamp || new Date().toISOString(),
+          timestamp: tsMysql,
+          created_time: tsMysql.slice(11, 19),
           log_level: normalizedLevel,
           message: logEntry.message || '',
           normalized_message: normalizedMessage,
@@ -78,7 +84,7 @@ async function handleIngestBatch(req, res) {
           parser_format: 'http-ingest',
           source_type: 'http',
           imported_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
-          timestamp_inferred: !logEntry.timestamp ? 1 : 0,
+          timestamp_inferred: !tsValid ? 1 : 0,
           classification_confidence: null,
           custom_fields: logEntry.custom_fields || null,
           batch_id: ingestResults.batch_id
