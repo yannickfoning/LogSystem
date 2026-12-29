@@ -36,6 +36,7 @@ import adminRoutes from './routes/admin.js';
 import searchApiRoutes from './routes/api/search.js';
 import recommendationsRoutes from './routes/recommendations.js';
 import shareRoutes from './routes/share.js';
+import sharedLinkRoutes from './routes/shared.js';
 import { alertWorker } from './workers/alertWorker.js';
 import { importWorker } from './workers/import-worker.js';
 import { startAlertEngine, setAlertWorker, stopAlertEngine } from './services/alertEngine.js';
@@ -258,6 +259,9 @@ app.get('/import.html', requireAuthPage);
 app.get('/watchlog.html', requireAuthPage);
 app.get('/recommendations.html', requireAuthPage);
 app.get('/admin.html', requireAdminPage);
+
+// Public shared-log links (token = shared_links.id, no session required)
+app.use('/shared', sharedLinkRoutes);
 
 app.use(createHtmlCspMiddleware(publicDir));
 app.use(express.static(publicDir, { index: false }));

@@ -103,19 +103,6 @@ function escapeHtml(value) {
 }
 
 /**
- * Prepare shareable link (for sharing logs via URL)
- */
-export function prepareShareableLink(baseUrl, logIds, expiresHours = 24) {
-  const expiresAt = new Date(Date.now() + expiresHours * 60 * 60 * 1000).toISOString();
-  const token = Buffer.from(JSON.stringify({
-    logIds,
-    expiresAt
-  })).toString('base64');
-  
-  return `${baseUrl}/shared/${token}`;
-}
-
-/**
  * Store shared link in database
  */
 async function storeSharedLink(dbPool, userId, logIds, expiresHours) {
@@ -257,10 +244,9 @@ function validateLogIds(logIds, maximum = 500) {
  */
 export async function generateShareableLink(userId, logIds, baseUrl, expiresHours = 24) {
   try {
-    // Validate log IDs
-    if (!logIds || !Array.isArray(logIds) || logIds.length === 0) {
-      throw new Error('No log IDs provided');
-    }
+    // Validate log IDs (max 100 per shareable link — bounded public payload)
+    const ids = validateLogIds(logIds, 100);
+    logIds = ids;
     
     // Verify user has access to these logs
     const placeholders = logIds.map(() => '?').join(',');
