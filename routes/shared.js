@@ -81,8 +81,11 @@ router.get('/:token', sharedLinkLimiter, async (req, res) => {
       return sendInvalid(res);
     }
 
-    let rawIds;
-    try { rawIds = JSON.parse(link.log_ids); } catch (_) { rawIds = null; }
+    // mysql2 parse déjà les colonnes JSON : log_ids peut arriver en tableau.
+    let rawIds = link.log_ids;
+    if (typeof rawIds === 'string') {
+      try { rawIds = JSON.parse(rawIds); } catch (_) { rawIds = null; }
+    }
     const ids = [...new Set(
       (Array.isArray(rawIds) ? rawIds : [])
         .map(Number)
