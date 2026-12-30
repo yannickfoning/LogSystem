@@ -145,7 +145,7 @@ async function handleIngestBatch(req, res) {
       } catch (err) {
         ingestResults.failed++;
         ingestResults.errors.push({
-          message: logEntry.message?.substring(0, 100) || 'unknown',
+          message: (typeof logEntry === 'object' && logEntry !== null ? logEntry.message : null)?.substring?.(0, 100) || 'unknown',
           error: err.message,
           code: 'LOGS_UNEXPECTED_ERROR'
         });

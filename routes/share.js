@@ -94,9 +94,10 @@ router.post('/link', async (req, res) => {
     
   } catch (error) {
     logger.error({ event: 'share_link_error', error: error.message });
-    res.status(500).json({
+    const notFound = /No logs found|access denied/i.test(error.message || '');
+    res.status(notFound ? 404 : 500).json({
       error: error.message || 'Failed to generate shareable link',
-      code: error.shareCode || 'SHARE_UNEXPECTED_ERROR',
+      code: error.shareCode || (notFound ? 'SHARE_LOGS_NOT_FOUND' : 'SHARE_UNEXPECTED_ERROR'),
     });
   }
 });
