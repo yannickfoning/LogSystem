@@ -27,3 +27,6 @@ DEPLOYMENT_PURGE.md
 # Local database diagnostics (TLS verification is disabled in these scripts)
 binlog.mjs
 size.mjs
+
+# Scripts d'audit jetables (contiennent des credentials de test)
+.audit-tmp/
