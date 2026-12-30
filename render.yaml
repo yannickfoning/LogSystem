@@ -50,6 +50,10 @@ services:
         value: "3"
       - key: UPLOAD_MAX_FILES
         value: "10"
+      # Limite de taille par fichier uploadé (octets). Fixée à 5 Gio dans le
+      # dashboard Render — documentée ici pour éviter toute divergence.
+      - key: UPLOAD_MAX_SIZE
+        value: "5242880000"
       - key: DB_CONNECTION_LIMIT
         value: "5"
       # Chemins de l'image Docker Render.
